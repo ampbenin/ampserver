@@ -31,6 +31,19 @@ import { partnerRouter } from "./routes/numsal/partner.routes.js";
 import { formTemplateRouter } from "./routes/numsal/formTemplate.routes.js";
 import { homeStatRouter } from "./routes/numsal/homeStat.routes.js";
 import { testimonialRouter } from "./routes/numsal/testimonial.routes.js";
+import { volunteerAuthRouter } from "./routes/volunteer/auth.routes.js";
+import { volunteerFormTemplateRouter } from "./routes/volunteer/formTemplate.routes.js";
+import { programRouter as volunteerProgramRouter } from "./routes/volunteer/program.routes.js";
+import { volunteerProgramPartnerRouter } from "./routes/volunteer/programPartner.routes.js";
+import { applicationRouter as volunteerApplicationRouter } from "./routes/volunteer/application.routes.js";
+import { taskRouter as volunteerTaskRouter } from "./routes/volunteer/task.routes.js";
+import { volunteerDisciplineRouter } from "./routes/volunteer/discipline.routes.js";
+import { siteSettingsRouter } from "./routes/siteSettings.routes.js";
+import { personnelRouter } from "./routes/personnel.routes.js";
+import { jobApplicationRouter } from "./routes/jobApplication.routes.js";
+import { adminPartnerRouter } from "./routes/adminPartner.routes.js";
+import { adminNewsletterRouter } from "./routes/adminNewsletter.routes.js";
+import { certificateRouter } from "./routes/certificate.routes.js";
 
 // Format ESM requis par Cloudflare Workers ("modules" format) — confirme en
 // conditions reelles via wrangler deploy le 2026-12-04 (Worker en prod sur
@@ -78,5 +91,20 @@ app.route("/numsal/api/partners", partnerRouter);
 app.route("/numsal/api/form-templates", formTemplateRouter);
 app.route("/numsal/api/home-stats", homeStatRouter);
 app.route("/numsal/api/testimonials", testimonialRouter);
+
+app.route("/api/volunteer-auth", volunteerAuthRouter);
+app.route("/api/volunteer-form-templates", volunteerFormTemplateRouter);
+app.route("/api/volunteer-programs", volunteerProgramRouter);
+app.route("/api/volunteer-program-partner", volunteerProgramPartnerRouter);
+app.route("/api/volunteer-applications", volunteerApplicationRouter);
+app.route("/api/volunteer-tasks", volunteerTaskRouter);
+app.route("/api/volunteer-discipline", volunteerDisciplineRouter);
+app.route("/api/certificates", certificateRouter);
+
+app.route("/api/site-settings", siteSettingsRouter);
+app.route("/api/personnel", personnelRouter);
+app.route("/api/job-applications", jobApplicationRouter);
+app.route("/admin/partners", adminPartnerRouter);
+app.route("/admin/newsletters", adminNewsletterRouter);
 
 export default app;
