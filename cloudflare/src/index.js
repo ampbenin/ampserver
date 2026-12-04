@@ -6,6 +6,11 @@ import { newsletterRouter } from "./routes/newsletter.routes.js";
 import { memberRouter } from "./routes/member.routes.js";
 import { authRouter } from "./routes/gestionamp/auth.routes.js";
 import { userRouter } from "./routes/gestionamp/user.routes.js";
+import { coordinationRouter } from "./routes/gestionamp/coordination.routes.js";
+import { institutionRouter } from "./routes/gestionamp/institution.routes.js";
+import { activityRouter } from "./routes/gestionamp/activity.routes.js";
+import { financeRouter } from "./routes/gestionamp/finance.routes.js";
+import { reportRouter } from "./routes/gestionamp/report.routes.js";
 
 // Format ESM requis par Cloudflare Workers ("modules" format) — confirme en
 // conditions reelles via wrangler deploy le 2026-12-04 (Worker en prod sur
@@ -26,5 +31,10 @@ app.route("/api/newsletter", newsletterRouter);
 app.route("/api/member", memberRouter);
 app.route("/gestionamp/api/auth", authRouter);
 app.route("/gestionamp/api/users", userRouter);
+app.route("/gestionamp/api/coordinations", coordinationRouter);
+app.route("/gestionamp/api/institutions", institutionRouter);
+app.route("/gestionamp/api/activities", activityRouter);
+app.route("/gestionamp/api/finances", financeRouter);
+app.route("/gestionamp/api/reports", reportRouter);
 
 export default app;
