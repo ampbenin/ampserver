@@ -22,6 +22,15 @@ import { campaignRouter } from "./routes/cms/campaign.routes.js";
 import { jobRouter } from "./routes/cms/job.routes.js";
 import { mediaRouter } from "./routes/cms/media.routes.js";
 import { badgeCampaignRouter } from "./routes/cms/badgeCampaign.routes.js";
+import { numsalAuthRouter } from "./routes/numsal/auth.routes.js";
+import { numsalAdminRouter } from "./routes/numsal/admin.routes.js";
+import { courseRouter } from "./routes/numsal/course.routes.js";
+import { enrollmentRouter } from "./routes/numsal/enrollment.routes.js";
+import { mentorNoteRouter } from "./routes/numsal/mentorNote.routes.js";
+import { partnerRouter } from "./routes/numsal/partner.routes.js";
+import { formTemplateRouter } from "./routes/numsal/formTemplate.routes.js";
+import { homeStatRouter } from "./routes/numsal/homeStat.routes.js";
+import { testimonialRouter } from "./routes/numsal/testimonial.routes.js";
 
 // Format ESM requis par Cloudflare Workers ("modules" format) — confirme en
 // conditions reelles via wrangler deploy le 2026-12-04 (Worker en prod sur
@@ -59,5 +68,15 @@ app.route("/api/cms/campaigns", campaignRouter);
 app.route("/api/cms/jobs", jobRouter);
 app.route("/api/cms/media", mediaRouter);
 app.route("/api/cms/badge-campaigns", badgeCampaignRouter);
+
+app.route("/numsal/api/auth", numsalAuthRouter);
+app.route("/numsal/api/admin", numsalAdminRouter);
+app.route("/numsal/api/courses", courseRouter);
+app.route("/numsal/api/enrollments", enrollmentRouter);
+app.route("/numsal/api/mentor-notes", mentorNoteRouter);
+app.route("/numsal/api/partners", partnerRouter);
+app.route("/numsal/api/form-templates", formTemplateRouter);
+app.route("/numsal/api/home-stats", homeStatRouter);
+app.route("/numsal/api/testimonials", testimonialRouter);
 
 export default app;
