@@ -12,7 +12,7 @@ function genId() {
 
 function rowToMember(row) {
   if (!row) return null;
-  return { ...row, interests: row.interests ? JSON.parse(row.interests) : [] };
+  return { ...row, _id: row.id, interests: row.interests ? JSON.parse(row.interests) : [] };
 }
 
 // --- Public : POST /api/member (saveMember) ---

@@ -243,6 +243,7 @@ function rowToCourse(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     description: row.description,
     trainerId: row.trainer_id,
@@ -269,6 +270,7 @@ function rowToApplication(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     courseId: row.course_id,
     applicantName: row.applicant_name,
     applicantEmail: row.applicant_email,
@@ -795,8 +797,10 @@ courseRouter.post("/:id/lessons", ...requireFormateurOrAdmin, async (c) => {
       ? Math.max(...course.lessons.map((l) => l.order)) + 1
       : 0;
 
+    const newLessonId = genId();
     course.lessons.push({
-      id: genId(),
+      id: newLessonId,
+      _id: newLessonId,
       title,
       contentType,
       contentBody: contentBody || "",

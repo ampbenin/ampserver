@@ -15,7 +15,7 @@ function genId() {
 
 function rowToTemplate(row) {
   if (!row) return null;
-  return { ...row, fields: row.fields ? JSON.parse(row.fields) : [] };
+  return { ...row, _id: row.id, fields: row.fields ? JSON.parse(row.fields) : [] };
 }
 
 formTemplateRouter.use("*", authMiddleware());

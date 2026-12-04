@@ -15,6 +15,7 @@ function rowToArticle(row) {
   if (!row) return null;
   return {
     ...row,
+    _id: row.id,
     tags: row.tags ? JSON.parse(row.tags) : [],
     stats: row.stats ? JSON.parse(row.stats) : [],
     pillars: row.pillars ? JSON.parse(row.pillars) : [],

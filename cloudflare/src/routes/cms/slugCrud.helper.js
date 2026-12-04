@@ -36,6 +36,7 @@ export function createSlugCrudRouter({ Hono, table, notFoundLabel, extraColumns 
   function rowToJson(row) {
     if (!row) return row;
     const out = { ...row };
+    out._id = row.id;
     out.translations = parseTranslations(row.translations);
     for (const { column, json } of extraColumns) {
       if (json) out[column] = parseTranslations(row[column]) || [];

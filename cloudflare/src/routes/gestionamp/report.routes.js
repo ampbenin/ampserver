@@ -31,6 +31,7 @@ function rowToReport(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     year: row.year,
     coordinationCommunaleId: row.coordination_communale_id,
     institutionSpecialiseeId: row.institution_specialisee_id,

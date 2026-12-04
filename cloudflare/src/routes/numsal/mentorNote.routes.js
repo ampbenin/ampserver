@@ -79,7 +79,7 @@ mentorNoteRouter.get("/learner/:learnerId", requireRole("TUTEUR", "ADMIN"), asyn
       .bind(learnerId)
       .all();
 
-    return c.json({ items: results });
+    return c.json({ items: results.map((row) => ({ ...row, _id: row.id })) });
   } catch (error) {
     console.error(error);
     return c.json({ message: "Erreur serveur", error: error.message }, 500);

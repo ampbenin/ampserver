@@ -37,6 +37,7 @@ function rowToJob(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     category: row.category,
     location: row.location,

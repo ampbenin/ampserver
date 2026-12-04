@@ -27,7 +27,7 @@ adminPartnerRouter.get("/", async (c) => {
       .all();
     const { total } = await c.env.DB.prepare("SELECT COUNT(*) as total FROM partners").first();
 
-    return c.json({ items: results, total, page, limit });
+    return c.json({ items: results.map((row) => ({ ...row, _id: row.id })), total, page, limit });
   } catch (err) {
     console.error("ERREUR getAll partners :", err);
     return c.json({ error: "Erreur serveur" }, 500);

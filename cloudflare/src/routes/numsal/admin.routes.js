@@ -47,6 +47,7 @@ function rowToUser(row) {
   } = row;
   return {
     ...rest,
+    _id: row.id,
     assignedLearnerIds: assigned_learner_ids ? JSON.parse(assigned_learner_ids) : [],
   };
 }
@@ -459,6 +460,7 @@ numsalAdminRouter.get("/courses", async (c) => {
     return c.json(
       results.map((row) => ({
         ...row,
+        _id: row.id,
         tutorIds: row.tutor_ids ? JSON.parse(row.tutor_ids) : [],
       }))
     );

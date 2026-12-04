@@ -14,7 +14,7 @@ function genId() {
 
 function rowToStat(row) {
   if (!row) return null;
-  return { ...row, order: row.order_num };
+  return { ...row, _id: row.id, order: row.order_num };
 }
 
 // --- Public : GET / (listHomeStats) ---

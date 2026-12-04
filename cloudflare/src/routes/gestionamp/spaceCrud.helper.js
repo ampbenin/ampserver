@@ -55,7 +55,7 @@ export function createSpaceRouter({ Hono, table, fkColumn, fieldColumn, notFound
   router.get("/", async (c) => {
     try {
       const { results } = await c.env.DB.prepare(`SELECT * FROM ${table} ORDER BY name ASC`).all();
-      return c.json(results);
+      return c.json(results.map((row) => ({ ...row, _id: row.id })));
     } catch (error) {
       console.error(error);
       return c.json({ message: "Erreur serveur", error: error.message }, 500);
@@ -89,7 +89,7 @@ export function createSpaceRouter({ Hono, table, fkColumn, fieldColumn, notFound
         .run();
 
       const created = await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first();
-      return c.json(created, 201);
+      return c.json({ ...created, _id: created.id }, 201);
     } catch (error) {
       console.error(error);
       return c.json({ message: "Erreur serveur", error: error.message }, 500);
@@ -131,7 +131,7 @@ export function createSpaceRouter({ Hono, table, fkColumn, fieldColumn, notFound
         .run();
 
       const updated = await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first();
-      return c.json(updated);
+      return c.json({ ...updated, _id: updated.id });
     } catch (error) {
       console.error(error);
       return c.json({ message: "Erreur serveur", error: error.message }, 500);

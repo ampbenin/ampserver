@@ -26,7 +26,7 @@ adminNewsletterRouter.get("/", async (c) => {
       .all();
     const { total } = await c.env.DB.prepare("SELECT COUNT(*) as total FROM newsletters").first();
 
-    return c.json({ items: results, total, page, limit });
+    return c.json({ items: results.map((row) => ({ ...row, _id: row.id })), total, page, limit });
   } catch (err) {
     console.error("❌ ERREUR GET NEWSLETTER :", err);
     return c.json({ error: "Erreur serveur" }, 500);

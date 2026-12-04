@@ -78,6 +78,7 @@ const sendBulkEmail = async (c, recipients, subject, message) => {
 
 const mapCampaign = (row) => ({
   id: row.id,
+  _id: row.id,
   slug: row.slug,
   title: row.title,
   description: row.description,
@@ -113,6 +114,7 @@ const mapCampaignPublic = (row) => {
 
 const mapParticipant = (row, campaignTitle) => ({
   id: row.id,
+  _id: row.id,
   campaignId: row.campaign_id,
   name: row.name,
   email: row.email,
@@ -125,6 +127,7 @@ const mapParticipant = (row, campaignTitle) => ({
 
 const mapPartnerRequest = (row, campaignTitle) => ({
   id: row.id,
+  _id: row.id,
   campaignId: row.campaign_id,
   structureName: row.structure_name,
   email: row.email,

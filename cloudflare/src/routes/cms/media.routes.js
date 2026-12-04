@@ -32,6 +32,7 @@ mediaRouter.get("/", async (c) => {
 
     const items = (results || []).map((row) => ({
       id: row.id,
+      _id: row.id,
       url: row.url,
       publicId: row.public_id,
       folder: row.folder,
@@ -99,6 +100,7 @@ mediaRouter.post("/", async (c) => {
     return c.json(
       {
         id: row.id,
+        _id: row.id,
         url: row.url,
         publicId: row.public_id,
         folder: row.folder,

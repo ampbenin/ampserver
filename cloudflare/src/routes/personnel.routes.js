@@ -15,6 +15,7 @@ function rowToPersonnel(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     firstName: row.first_name,
     lastName: row.last_name,
     email: row.email,

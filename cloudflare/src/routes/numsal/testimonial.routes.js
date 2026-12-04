@@ -25,6 +25,7 @@ function rowToTestimonial(row, { includeContact = false } = {}) {
   if (!row) return null;
   const base = {
     id: row.id,
+    _id: row.id,
     fullName: row.full_name,
     photoUrl: row.photo_url,
     message: row.message,

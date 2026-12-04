@@ -18,6 +18,7 @@ function rowToPartner(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     name: row.name,
     description: row.description,
     logoUrl: row.logo_url,

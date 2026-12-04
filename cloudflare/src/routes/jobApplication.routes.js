@@ -68,6 +68,7 @@ function rowToJob(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     status: row.status,
     applicationForm: parseJsonSafe(row.application_form, DEFAULT_APPLICATION_FORM),
@@ -95,6 +96,7 @@ function rowToApplication(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     jobPostingId: row.job_posting_id,
     applicantFirstName: row.applicant_first_name,
     applicantLastName: row.applicant_last_name,

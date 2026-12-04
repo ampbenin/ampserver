@@ -16,6 +16,7 @@ function rowToAction(row) {
   if (!row) return null;
   return {
     ...row,
+    _id: row.id,
     translations: row.translations ? JSON.parse(row.translations) : {},
   };
 }

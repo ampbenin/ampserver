@@ -38,6 +38,7 @@ function rowToFinance(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     activityId: row.activity_id,
     type: row.type,
     amount: row.amount,
