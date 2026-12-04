@@ -1,0 +1,6 @@
+name = "amp-backend-workers"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# [vars]
+# JWT_SECRET = "to-set-with-wrangler-secret-put"
