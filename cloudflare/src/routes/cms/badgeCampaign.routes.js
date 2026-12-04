@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
 
 // Port du module CMS "badge campaigns" (Express: controllers/cms/badgeCampaignController.js,
 // controllers/cms/badgeParticipantController.js, controllers/cms/badgePartnerRequestController.js,
@@ -213,12 +214,38 @@ badgeCampaignRouter.get("/", ...requireAdmin, async (c) => {
   }
 });
 
-// 🔐 POST /upload-image — uploadImage : non porté, voir commentaire d'en-tête.
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 Mo
+const CAMPAIGN_IMAGE_MIMETYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
+
+// 🔐 POST /upload-image — uploadImage : upload du gabarit de campagne (Cloudinary).
+// Mirror de controllers/cms/badgeCampaignController.js#uploadImage.
 badgeCampaignRouter.post("/upload-image", ...requireAdmin, async (c) => {
-  return c.json(
-    { message: "Upload du gabarit de campagne (Cloudinary) non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const body = await c.req.parseBody().catch(() => null);
+    const file = body?.file;
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (!CAMPAIGN_IMAGE_MIMETYPES.includes(file.type)) {
+      return c.json({ message: "Format d'image non supporté (PNG, JPG, WebP ou SVG uniquement)" }, 400);
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+    }
+
+    try {
+      const uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+        folder: "amp-benin/badge-campaigns",
+      });
+      return c.json({ url: uploaded.secureUrl, publicId: uploaded.publicId }, 201);
+    } catch (uploadError) {
+      console.error("❌ upload-image (badge campaign, Cloudinary) erreur :", uploadError);
+      return c.json({ message: "Échec de l'upload du gabarit", error: uploadError.message }, 500);
+    }
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur serveur" }, 500);
+  }
 });
 
 const pickFields = (body) => {
@@ -410,18 +437,40 @@ badgeCampaignRouter.post("/public/:slug/partner-requests", async (c) => {
     if (!campaign) return c.json({ message: "Campagne non trouvée" }, 404);
 
     const contentType = c.req.header("content-type") || "";
+    let structureName, email, phone, actionDescription, contribution;
+    let logoUrl = null;
+    let logoPublicId = null;
+
     if (contentType.includes("multipart/form-data")) {
-      // L'original accepte un fichier "logo" (multer + upload Cloudinary). La partie
-      // upload binaire n'est pas portée ici (voir en-tête) : un envoi multipart avec
-      // un logo échoue donc explicitement plutôt que d'être silencieusement ignoré.
-      return c.json(
-        { message: "Upload de logo partenaire non encore porté sur Workers (voir commentaire du code). Envoyez la demande sans logo (JSON) en attendant." },
-        501
-      );
+      // L'original accepte un fichier "logo" (multer + upload Cloudinary).
+      const body = await c.req.parseBody().catch(() => ({}));
+      ({ structureName, email, phone, actionDescription, contribution } = body);
+
+      const file = body?.logo;
+      if (file instanceof File) {
+        const LOGO_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
+        if (!LOGO_MIME_TYPES.includes(file.type)) {
+          return c.json({ message: "Le logo doit être une image (PNG, JPG, WebP ou SVG)" }, 400);
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+        }
+        try {
+          const uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+            folder: "amp-benin/badge-partner-logos",
+          });
+          logoUrl = uploaded.secureUrl;
+          logoPublicId = uploaded.publicId;
+        } catch (uploadError) {
+          console.error("❌ partner-requests (logo, Cloudinary) erreur :", uploadError);
+          return c.json({ message: "Échec de l'upload du logo", error: uploadError.message }, 500);
+        }
+      }
+    } else {
+      const body = await c.req.json().catch(() => ({}));
+      ({ structureName, email, phone, actionDescription, contribution } = body);
     }
 
-    const body = await c.req.json().catch(() => ({}));
-    const { structureName, email, phone, actionDescription, contribution } = body;
     if (!structureName?.trim() || !email?.trim() || !phone?.trim() || !actionDescription?.trim() || !contribution?.trim()) {
       return c.json({ message: "Tous les champs sont obligatoires" }, 400);
     }
@@ -435,9 +484,9 @@ badgeCampaignRouter.post("/public/:slug/partner-requests", async (c) => {
       `INSERT INTO cms_badge_partner_requests
         (id, campaign_id, structure_name, email, phone, action_description, contribution,
          logo_url, logo_public_id, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'PENDING', ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
     )
-      .bind(id, campaign.id, structureName.trim(), email.trim(), phone.trim(), actionDescription.trim(), contribution.trim(), now, now)
+      .bind(id, campaign.id, structureName.trim(), email.trim(), phone.trim(), actionDescription.trim(), contribution.trim(), logoUrl, logoPublicId, now, now)
       .run();
 
     return c.json({ message: "Votre demande a bien été envoyée. Nous revenons vers vous rapidement." }, 201);

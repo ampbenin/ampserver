@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"];
 
 // Port de controllers/numsal/testimonialController.js + routes/numsal/testimonialRoutes.js (Express).
 // Stockage : Cloudflare D1 (binding "DB"), table "numsal_testimonials".
@@ -75,17 +79,38 @@ testimonialRouter.post("/", async (c) => {
 });
 
 // --- Public : POST /upload-photo (uploadPhoto) ---
-// Upload d'image réel (Cloudinary, multipart + streamifier côté Express) hors
-// périmètre de ce portage : nécessiterait de reproduire l'upload signé Cloudinary
-// via fetch/WebCrypto (HMAC du payload) et la lecture multipart Hono
-// (c.req.parseBody()), non testé ici faute d'accès à CLOUDINARY_* en environnement
-// Workers. Endpoint laissé en 501 explicite plutôt qu'à moitié simulé — même
-// doctrine que POST /:id/partner-logo dans routes/gestionamp/user.routes.js.
+// Port de controllers/numsal/testimonialController.js#uploadPhoto : upload signé
+// direct vers Cloudinary (voir lib/cloudinaryUpload.js). Ne persiste rien en
+// D1 — l'URL renvoyée est utilisée par le front dans le body JSON de
+// POST / (photoUrl), comme côté Express.
 testimonialRouter.post("/upload-photo", async (c) => {
-  return c.json(
-    { message: "Upload de photo de témoignage non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const body = await c.req.parseBody().catch(() => ({}));
+    const file = body.file;
+
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      return c.json({ message: "Fichier trop volumineux (max 10 Mo)" }, 400);
+    }
+    if (file.type && !ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      return c.json({ message: "Type de fichier non autorisé (image attendue)" }, 400);
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, { folder: "numsal/testimonials" });
+    } catch (uploadError) {
+      console.error(uploadError);
+      return c.json({ message: "Échec de l'upload vers Cloudinary", error: uploadError.message }, 500);
+    }
+
+    return c.json({ url: uploaded.secureUrl }, 201);
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur lors de l'envoi de l'image", error: error.message }, 500);
+  }
 });
 
 // Toutes les routes ci-dessous sont réservées ADMIN (modération).

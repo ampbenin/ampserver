@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
 
 // Port de controllers/volunteerTaskController.js + models/volunteerTaskSubmission.js
 // (Express/Mongoose) vers Cloudflare D1 — suivi des tâches de mission des
@@ -438,17 +439,41 @@ taskRouter.post("/submissions", authMiddleware(), async (c) => {
 });
 
 /* -------------------- Protégé (Mon espace) : uploader une image de preuve -------------------- */
-// Upload d'image réel (Cloudinary, multipart via streamifier côté Express)
-// hors périmètre de ce portage, même motif que partner-logo dans
-// gestionamp/user.routes.js : nécessiterait de reproduire l'upload signé
-// Cloudinary (HMAC via WebCrypto) et la lecture multipart Hono
-// (c.req.parseBody()), non testable ici faute d'accès à CLOUDINARY_* en
-// environnement Workers. Laissé en 501 explicite plutôt qu'à moitié simulé.
+// Upload d'image de preuve (Cloudinary, multipart). Mirror de
+// controllers/volunteerTaskController.js#uploadProofImage (Express) : une
+// image à la fois, le volontaire accumule les URLs côté client avant l'envoi
+// final du formulaire (voir POST /:programId/tasks/:taskId au-dessus) — pas
+// d'écriture DB ici, uniquement l'upload et le retour de l'URL.
+const MAX_PROOF_IMAGE_BYTES = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_PROOF_IMAGE_MIMETYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
 taskRouter.post("/upload-proof-image", authMiddleware(), async (c) => {
-  return c.json(
-    { message: "Upload d'image de preuve non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const body = await c.req.parseBody().catch(() => null);
+    const file = body?.file;
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (!ALLOWED_PROOF_IMAGE_MIMETYPES.includes(file.type)) {
+      return c.json({ message: "Format d'image non supporté (PNG, JPG, WebP ou GIF uniquement)" }, 400);
+    }
+    if (file.size > MAX_PROOF_IMAGE_BYTES) {
+      return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+    }
+
+    try {
+      const uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+        folder: "amp-benin/volunteer-tasks",
+      });
+      return c.json({ url: uploaded.secureUrl }, 201);
+    } catch (uploadError) {
+      console.error("❌ upload-proof-image (Cloudinary) erreur :", uploadError);
+      return c.json({ message: "Échec de l'upload de l'image", error: uploadError.message }, 500);
+    }
+  } catch (error) {
+    console.error("❌ upload-proof-image erreur :", error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
 });
 
 /* -------------------- Protégé (Mon espace) : ma progression sur un programme -------------------- */

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { authMiddleware } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
 
 // Port de controllers/volunteerApplicationController.js +
 // controllers/volunteerApplicationGroupController.js + routes/volunteerApplicationRoute.js
@@ -573,14 +574,64 @@ applicationRouter.post("/", async (c) => {
 });
 
 // --- POST /volunteer/api/applications/:id/attachment --- Upload CV/pièce jointe
-// Non porté : Cloudinary/multer (Express) non testable dans ce portage Workers sans accès
-// aux clés CLOUDINARY_* en environnement réel. Voir même ton que
-// POST /gestionamp/api/users/:id/partner-logo (gestionamp/user.routes.js).
+// Upload réel (Cloudinary) d'une pièce jointe (CV/document) pour une candidature
+// déjà créée. Le champ du formulaire concerné (type FILE, voir
+// validateApplicationResponses ci-dessus — valeur = une simple URL string) est
+// identifié par "fieldId" (multipart, à côté de "file") : l'URL obtenue est
+// fusionnée dans `responses[fieldId]` plutôt que dans une colonne dédiée (pas
+// de colonne "attachment_url" dans le schéma, voir migrations/0032_volunteer_applications.sql).
+// HYPOTHÈSE : à défaut de "fieldId" fourni, on retombe sur la clé "cv".
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_ATTACHMENT_MIMETYPES = [
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+];
+
 applicationRouter.post("/:id/attachment", async (c) => {
-  return c.json(
-    { message: "Upload de pièce jointe de candidature non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const id = c.req.param("id");
+    const row = await c.env.DB.prepare("SELECT * FROM volunteer_applications WHERE id = ?").bind(id).first();
+    if (!row) return c.json({ message: "Candidature introuvable" }, 404);
+
+    const body = await c.req.parseBody().catch(() => null);
+    const file = body?.file;
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (!ALLOWED_ATTACHMENT_MIMETYPES.includes(file.type)) {
+      return c.json({ message: "Format de fichier non supporté (PDF, PNG, JPG ou WebP uniquement)" }, 400);
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+    }
+
+    const fieldId = typeof body?.fieldId === "string" && body.fieldId.trim() ? body.fieldId.trim() : "cv";
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+        folder: "amp-benin/volunteer-applications",
+      });
+    } catch (uploadError) {
+      console.error("❌ attachment (candidature, Cloudinary) erreur :", uploadError);
+      return c.json({ message: "Échec de l'upload de la pièce jointe", error: uploadError.message }, 500);
+    }
+
+    const responses = JSON.parse(row.responses || "{}");
+    responses[fieldId] = uploaded.secureUrl;
+    const now = new Date().toISOString();
+
+    await c.env.DB.prepare("UPDATE volunteer_applications SET responses = ?, updated_at = ? WHERE id = ?")
+      .bind(JSON.stringify(responses), now, id)
+      .run();
+
+    return c.json({ url: uploaded.secureUrl, fieldId }, 201);
+  } catch (error) {
+    console.error("❌ attachment (candidature) erreur :", error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
 });
 
 /* ==================== Staff : filtres partagés ==================== */

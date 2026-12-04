@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { PDFDocument } from "pdf-lib";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { createSvgCertificateRenderer } from "../certificate/generateCertificateSvg.js";
+import { uploadToCloudinary } from "../lib/cloudinaryUpload.js";
 
 // Port de controllers/certificateController.js + routes/certificateRoute.js (Express)
 // vers Cloudflare Workers (Hono + D1). Voir cloudflare/src/certificate/README.md et
@@ -268,49 +269,98 @@ staff.get("/programs/:programId/eligible-volunteers", async (c) => {
 });
 
 // --- PUT /programs/:programId/template ---
-// Upload de fichier (multipart, SVG/PNG/JPG vers Cloudinary) HORS PÉRIMÈTRE de ce
-// portage, même doctrine que "partner-logo" (user.routes.js) : upload signé
-// Cloudinary via fetch/WebCrypto non testé ici. Cette route ne gère que la mise à
-// jour des ZONES et de la DESCRIPTION pour un visuel déjà en place (cas déjà prévu
-// côté Express : "une fois un visuel en place, on doit pouvoir mettre à jour juste
-// les zones... sans réuploader l'image").
+// Upload de fichier (multipart, SVG/PNG/JPG vers Cloudinary). Mirror de
+// controllers/certificateController.js#uploadCertificateTemplate : le fichier
+// n'est requis QUE s'il n'y a pas encore de visuel enregistré — une fois un
+// visuel en place, on peut mettre à jour juste les ZONES et/ou la
+// DESCRIPTION sans réuploader l'image.
+const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_TEMPLATE_MIMETYPES = ["image/svg+xml", "image/png", "image/jpeg"];
+
+function templateFormatFor(mimetype) {
+  return mimetype === "image/svg+xml" ? "svg" : "raster";
+}
+
 staff.put("/programs/:programId/template", async (c) => {
   try {
     const programId = c.req.param("programId");
     const program = await loadProgram(c, programId);
     if (!program) return c.json({ message: "Programme introuvable" }, 404);
 
-    const body = await c.req.json().catch(() => null);
-    if (!body) {
-      return c.json(
-        {
-          message:
-            "Upload de fichier non porté sur Workers (voir commentaire du code) — envoyez du JSON { zones, certificateDescription } pour mettre à jour un visuel déjà en place.",
-        },
-        501
-      );
-    }
-    if (!program.certificate_template_url) {
-      return c.json(
-        { message: "Aucun visuel enregistré pour ce programme — l'upload de fichier n'est pas porté sur Workers." },
-        400
-      );
+    const contentType = c.req.header("content-type") || "";
+    let file = null;
+    let zonesRaw;
+    let certificateDescription;
+
+    if (contentType.includes("multipart/form-data")) {
+      const body = await c.req.parseBody().catch(() => ({}));
+      file = body?.file instanceof File ? body.file : null;
+      zonesRaw = typeof body?.zones === "string" ? body.zones : undefined;
+      certificateDescription = body?.certificateDescription;
+    } else {
+      const body = await c.req.json().catch(() => ({}));
+      zonesRaw = body?.zones;
+      certificateDescription = body?.certificateDescription;
     }
 
-    const zones = Array.isArray(body.zones) ? body.zones : JSON.parse(program.certificate_zones || "[]");
+    if (!file && !program.certificate_template_url) {
+      return c.json({ message: "Le fichier du visuel (SVG, PNG ou JPG) est requis" }, 400);
+    }
+    if (file && !ALLOWED_TEMPLATE_MIMETYPES.includes(file.type)) {
+      return c.json({ message: "Format de fichier non supporté (SVG, PNG ou JPG uniquement)" }, 400);
+    }
+    if (file && file.size > MAX_TEMPLATE_BYTES) {
+      return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+    }
+
+    let zones;
+    try {
+      zones = zonesRaw !== undefined
+        ? (typeof zonesRaw === "string" ? JSON.parse(zonesRaw) : zonesRaw)
+        : JSON.parse(program.certificate_zones || "[]");
+      if (!Array.isArray(zones)) throw new Error("zones doit être un tableau");
+    } catch (e) {
+      return c.json({ message: e.message }, 400);
+    }
+
+    let templateUrl = program.certificate_template_url;
+    let templatePublicId = program.certificate_template_public_id;
+    let templateFormat = program.certificate_template_format;
+
+    if (file) {
+      // "auto" côté Cloudinary (géré par le helper) : on fait confiance au
+      // type détecté par Cloudinary pour un SVG plutôt que de forcer
+      // resource_type "raw" nous-mêmes (incertain sur ce point précis, voir
+      // consigne de la tâche).
+      try {
+        const uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+          folder: "amp-benin/certificate-templates",
+        });
+        templateUrl = uploaded.secureUrl;
+        templatePublicId = uploaded.publicId;
+        templateFormat = templateFormatFor(file.type);
+      } catch (uploadError) {
+        console.error("❌ template (certificats, Cloudinary) erreur :", uploadError);
+        return c.json({ message: "Échec de l'upload du visuel", error: uploadError.message }, 500);
+      }
+    }
+
     const description =
-      body.certificateDescription !== undefined ? body.certificateDescription : program.certificate_description;
+      certificateDescription !== undefined ? certificateDescription : program.certificate_description;
 
     await c.env.DB.prepare(
-      "UPDATE volunteer_programs SET certificate_zones = ?, certificate_description = ?, updated_at = ? WHERE id = ?"
+      `UPDATE volunteer_programs SET
+        certificate_template_url = ?, certificate_template_public_id = ?, certificate_template_format = ?,
+        certificate_zones = ?, certificate_description = ?, updated_at = ?
+       WHERE id = ?`
     )
-      .bind(JSON.stringify(zones), description, nowIso(), programId)
+      .bind(templateUrl, templatePublicId, templateFormat, JSON.stringify(zones), description, nowIso(), programId)
       .run();
 
     return c.json({
       message: "Visuel de certificat mis à jour",
-      certificateTemplateUrl: program.certificate_template_url,
-      certificateTemplateFormat: program.certificate_template_format,
+      certificateTemplateUrl: templateUrl,
+      certificateTemplateFormat: templateFormat,
       certificateZones: zones,
       certificateDescription: description,
     });

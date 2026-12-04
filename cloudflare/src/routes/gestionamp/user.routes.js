@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import bcrypt from "bcryptjs";
 import { authMiddleware, requireRole } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"];
 
 // Port de controllers/gestionamp/userController.js + routes/gestionamp/userRoutes.js
 // (Express). Stockage : Cloudflare D1 (binding "DB"), table "gestionamp_users".
@@ -337,18 +341,50 @@ adminUser.delete("/:id", async (c) => {
 });
 
 // --- POST /gestionamp/api/users/:id/partner-logo ---
-// Upload d'image réel (Cloudinary, multipart via streamifier côté Express) hors
-// périmètre de ce portage : nécessiterait de reproduire l'upload signé Cloudinary
-// via fetch/WebCrypto (HMAC du payload) et la lecture multipart Hono
-// (c.req.parseBody()), non testé ici faute d'accès à CLOUDINARY_* en environnement
-// Workers. Endpoint laissé en 501 explicite plutôt qu'à moitié simulé — à compléter
-// dans un portage ultérieur dédié au stockage d'images (probablement commun à
-// d'autres domaines gestionamp comme les logos partenaires en self-service).
+// Port de controllers/gestionamp/userController.js#uploadPartnerLogoForUser :
+// ADMIN définit/corrige le logo d'un compte PARTENAIRE en particulier. Upload
+// signé direct vers Cloudinary (voir lib/cloudinaryUpload.js).
 adminUser.post("/:id/partner-logo", async (c) => {
-  return c.json(
-    { message: "Upload de logo partenaire non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const id = c.req.param("id");
+    const existing = await c.env.DB.prepare("SELECT * FROM gestionamp_users WHERE id = ?").bind(id).first();
+    if (!existing) {
+      return c.json({ message: "Utilisateur introuvable" }, 404);
+    }
+    if (existing.role !== "PARTENAIRE") {
+      return c.json({ message: "Ce compte n'est pas un partenaire" }, 400);
+    }
+
+    const body = await c.req.parseBody().catch(() => ({}));
+    const file = body.file;
+
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      return c.json({ message: "Fichier trop volumineux (max 10 Mo)" }, 400);
+    }
+    if (file.type && !ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      return c.json({ message: "Type de fichier non autorisé (image attendue)" }, 400);
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, { folder: "ong-site/partner-logos" });
+    } catch (uploadError) {
+      console.error(uploadError);
+      return c.json({ message: "Échec de l'upload vers Cloudinary", error: uploadError.message }, 500);
+    }
+
+    await c.env.DB.prepare("UPDATE gestionamp_users SET partner_logo_url = ? WHERE id = ?")
+      .bind(uploaded.secureUrl, id)
+      .run();
+
+    return c.json({ message: "Logo du partenaire mis à jour", partnerLogoUrl: uploaded.secureUrl });
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
 });
 
 userRouter.route("/", adminUser);

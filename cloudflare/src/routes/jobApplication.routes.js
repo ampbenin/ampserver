@@ -1,5 +1,15 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
+import { uploadToCloudinary } from "../lib/cloudinaryUpload.js";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_CV_TYPES = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/jpeg",
+  "image/png",
+];
 
 // Port du domaine "job-applications" (Express: controllers/jobApplicationController.js,
 // 483 lignes, + routes/jobApplicationRoute.js + models/jobApplication.js). Stockage :
@@ -224,17 +234,38 @@ jobApplicationRouter.get("/form/:jobPostingId", async (c) => {
 });
 
 // --- Public : POST /upload-file (uploadApplicationFile) ---
-// Upload de CV/document (Cloudinary resource_type "raw", multipart via multer côté
-// Express) non porté ici : nécessiterait de reproduire l'upload signé Cloudinary
-// (HMAC via WebCrypto) et la lecture multipart Hono (c.req.parseBody()), non testé
-// faute d'accès à CLOUDINARY_* en environnement Workers — même choix que
-// adminUser.post("/:id/partner-logo") dans gestionamp/user.routes.js et que
-// siteSettingsRouter.patch("/") dans ce même chantier. Laissé en 501 explicite.
+// Port de controllers/jobApplicationController.js#uploadApplicationFile : upload
+// de CV/document, signé direct vers Cloudinary (voir lib/cloudinaryUpload.js).
+// Ne persiste rien en D1 — l'URL renvoyée est stockée par le front dans le champ
+// "responses" (JSON) au moment de POST / (applyToJob), comme côté Express.
 jobApplicationRouter.post("/upload-file", async (c) => {
-  return c.json(
-    { message: "Upload de pièce jointe (CV) non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const body = await c.req.parseBody().catch(() => ({}));
+    const file = body.file;
+
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      return c.json({ message: "Fichier trop volumineux (max 10 Mo)" }, 400);
+    }
+    if (file.type && !ALLOWED_CV_TYPES.includes(file.type)) {
+      return c.json({ message: "Type de fichier non autorisé (PDF, Word ou image attendu)" }, 400);
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, { folder: "recruitment/applications" });
+    } catch (uploadError) {
+      console.error(uploadError);
+      return c.json({ message: "Échec de l'upload vers Cloudinary", error: uploadError.message }, 500);
+    }
+
+    return c.json({ url: uploaded.secureUrl }, 201);
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
 });
 
 // --- Public : POST / (applyToJob) ---

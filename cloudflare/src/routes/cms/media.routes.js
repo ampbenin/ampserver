@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../../middleware/auth.js";
+import { uploadToCloudinary } from "../../lib/cloudinaryUpload.js";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"];
 
 // Port du module CMS "media" (Express: controllers/cms/mediaController.js,
 // models/cms/Media.js, routes/cms/media.js).
@@ -51,29 +55,64 @@ mediaRouter.get("/", async (c) => {
 });
 
 // --- POST / (upload) ---
-// Côté Express : multer (memoryStorage) lit le fichier multipart, puis
-// streamifier pipe le buffer vers cloudinary.uploader.upload_stream (SDK Node,
-// authentifié via CLOUDINARY_URL chargée par dotenv). Rien de tout cela n'est
-// disponible tel quel sur Workers :
-//   - le SDK `cloudinary` dépend de l'API Node "stream"/"fs", absente du runtime ;
-//   - une vraie ré-implémentation est possible en théorie (upload signé HTTP :
-//     c.req.parseBody() pour récupérer le File/Blob, conversion en
-//     ArrayBuffer/Uint8Array, signature HMAC-SHA1 du payload via crypto.subtle,
-//     puis fetch vers https://api.cloudinary.com/v1_1/{cloud_name}/image/upload) ;
-//   - MAIS aucune variable CLOUDINARY_* (cloud_name / api_key / api_secret)
-//     n'est provisionnée dans ce Worker (wrangler.toml ne déclare que DB et
-//     JWT_SECRET), et `wrangler dev` n'est pas disponible ici pour vérifier la
-//     signature HMAC et le round-trip réel vers l'API Cloudinary.
-// Même décision que pour la route POST /gestionamp/api/users/:id/partner-logo
-// (cloudflare/src/routes/gestionamp/user.routes.js) : 501 explicite plutôt
-// qu'un upload à moitié fiable et non testé. À compléter dans un portage dédié
-// au stockage d'images, une fois les secrets Cloudinary provisionnés sur ce
-// Worker et un moyen de tester disponible.
+// Port de controllers/cms/mediaController.js#upload : multipart (champ "file"),
+// upload signé direct vers Cloudinary via cloudinaryUpload.js (voir ce fichier
+// pour le détail de l'implémentation HTTP/WebCrypto), puis insertion des
+// métadonnées dans D1 (table "cms_media").
 mediaRouter.post("/", async (c) => {
-  return c.json(
-    { message: "Upload de média non encore porté sur Workers (voir commentaire du code)." },
-    501
-  );
+  try {
+    const body = await c.req.parseBody().catch(() => ({}));
+    const file = body.file;
+
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      return c.json({ message: "Fichier trop volumineux (max 10 Mo)" }, 400);
+    }
+    if (file.type && !ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      return c.json({ message: "Type de fichier non autorisé (image attendue)" }, 400);
+    }
+
+    const folder = body.folder ? `ong-site/cms/${body.folder}` : "ong-site/cms";
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, { folder });
+    } catch (uploadError) {
+      console.error(uploadError);
+      return c.json({ message: "Échec de l'upload vers Cloudinary", error: uploadError.message }, 500);
+    }
+
+    const user = c.get("user");
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID().replace(/-/g, "");
+
+    await c.env.DB.prepare(
+      "INSERT INTO cms_media (id, url, public_id, folder, alt, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(id, uploaded.secureUrl, uploaded.publicId, folder, body.alt || "", user?.id || user?.sub || null, now, now)
+      .run();
+
+    const row = await c.env.DB.prepare("SELECT * FROM cms_media WHERE id = ?").bind(id).first();
+
+    return c.json(
+      {
+        id: row.id,
+        url: row.url,
+        publicId: row.public_id,
+        folder: row.folder,
+        alt: row.alt,
+        uploadedBy: row.uploaded_by,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      },
+      201
+    );
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur serveur" }, 500);
+  }
 });
 
 export { mediaRouter };
