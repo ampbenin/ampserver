@@ -42,6 +42,7 @@ import { siteSettingsRouter } from "./routes/siteSettings.routes.js";
 import { personnelRouter } from "./routes/personnel.routes.js";
 import { jobApplicationRouter } from "./routes/jobApplication.routes.js";
 import { adminPartnerRouter } from "./routes/adminPartner.routes.js";
+import { partnerFormRouter } from "./routes/partnerForm.routes.js";
 import { adminNewsletterRouter } from "./routes/adminNewsletter.routes.js";
 import { certificateRouter } from "./routes/certificate.routes.js";
 
@@ -61,7 +62,9 @@ app.get("/health", (c) => c.json({ status: "ok" }));
 app.route("/api/example", exampleRouter);
 app.route("/api/contact", contactRouter);
 app.route("/api/newsletter", newsletterRouter);
-app.route("/api/member", memberRouter);
+// Express montait ce router sur "/api/members" (pluriel, voir ampserver.js) —
+// corrige une divergence introduite lors du portage initial.
+app.route("/api/members", memberRouter);
 app.route("/gestionamp/api/auth", authRouter);
 app.route("/gestionamp/api/users", userRouter);
 app.route("/gestionamp/api/coordinations", coordinationRouter);
@@ -105,6 +108,7 @@ app.route("/api/site-settings", siteSettingsRouter);
 app.route("/api/personnel", personnelRouter);
 app.route("/api/job-applications", jobApplicationRouter);
 app.route("/admin/partners", adminPartnerRouter);
+app.route("/api/partner-form", partnerFormRouter);
 app.route("/admin/newsletters", adminNewsletterRouter);
 
 export default app;
