@@ -1,48 +1,41 @@
 import { Hono } from "hono";
-import { createAtlasClient } from "../db/atlasClient.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 
 // Port du domaine "contact" (Express: routes/contactRoute.js + controllers/contactController.js
 // pour la partie publique, routes/admin/contact.js + controllers/admin/contactController.js pour l'admin).
-// Collection Mongo : HYPOTHESE "contactforms" (nom par defaut mongoose pour mongoose.model("ContactForm", ...),
-// vérifié dans models/ContactForm.js, pas de nom de collection explicite dans le schema -> pluriel minuscule du
-// nom du modele). A confirmer si une collection differente existe reellement sur Atlas.
-const COLLECTION = "contactforms";
-
+// Stockage : Cloudflare D1 (binding "DB"), table "contactforms" — migre depuis MongoDB le 2026-12-04
+// (Atlas Data API EOL depuis le 30/09/2025, 1 seul document existant au moment de la migration).
 const contactRouter = new Hono();
 
-function getDb(c) {
-  return createAtlasClient({
-    apiKey: c.env.ATLAS_API_KEY,
-    appId: c.env.ATLAS_APP_ID,
-    dataSource: c.env.ATLAS_DATA_SOURCE,
-    database: c.env.ATLAS_DATABASE,
-  });
+function genId() {
+  return crypto.randomUUID().replace(/-/g, "");
 }
 
 // --- Public : POST /api/contact (submitContactForm) ---
 contactRouter.post("/", async (c) => {
   try {
-    const db = getDb(c);
     const body = await c.req.json().catch(() => ({}));
-
     const now = new Date().toISOString();
-    const document = {
-      name: body.name,
-      email: body.email,
-      location: body.location,
-      whatsapp: body.whatsapp,
-      destination: body.destination,
-      institution: body.institution,
-      message: body.message,
-      handled: false,
-      handledBy: null,
-      handledAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const id = genId();
 
-    await db.insertOne(COLLECTION, document);
+    await c.env.DB.prepare(
+      `INSERT INTO contactforms (id, name, email, location, whatsapp, destination, institution, message, handled, handled_by, handled_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)`
+    )
+      .bind(
+        id,
+        body.name,
+        body.email,
+        body.location,
+        body.whatsapp || null,
+        body.destination,
+        body.institution || null,
+        body.message,
+        now,
+        now
+      )
+      .run();
+
     return c.json({ success: true, message: "Votre message a été envoyé avec succès !" }, 201);
   } catch (error) {
     console.error(error);
@@ -57,20 +50,18 @@ adminContact.use("*", requireRole("ADMIN"));
 
 adminContact.get("/", async (c) => {
   try {
-    const db = getDb(c);
     const page = Number(c.req.query("page") || 1);
     const limit = Number(c.req.query("limit") || 25);
-    const skip = (page - 1) * limit;
+    const offset = (page - 1) * limit;
 
-    const items = await db.find(
-      COLLECTION,
-      {},
-      { sort: { createdAt: -1 }, skip, limit }
-    );
-    const all = await db.find(COLLECTION, {});
-    const total = all.length;
+    const { results } = await c.env.DB.prepare(
+      "SELECT * FROM contactforms ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    )
+      .bind(limit, offset)
+      .all();
+    const { total } = await c.env.DB.prepare("SELECT COUNT(*) as total FROM contactforms").first();
 
-    return c.json({ items, total, page, limit });
+    return c.json({ items: results, total, page, limit });
   } catch (err) {
     console.error("ERREUR getAll contacts :", err);
     return c.json({ error: "Erreur serveur" }, 500);
@@ -79,21 +70,15 @@ adminContact.get("/", async (c) => {
 
 adminContact.patch("/:id/handled", async (c) => {
   try {
-    const db = getDb(c);
     const id = c.req.param("id");
     const user = c.get("user");
 
-    await db.updateOne(
-      COLLECTION,
-      { _id: { $oid: id } },
-      {
-        $set: {
-          handled: true,
-          handledBy: user?.id || user?.sub || null,
-          handledAt: new Date().toISOString(),
-        },
-      }
-    );
+    await c.env.DB.prepare(
+      "UPDATE contactforms SET handled = 1, handled_by = ?, handled_at = ? WHERE id = ?"
+    )
+      .bind(user?.id || user?.sub || null, new Date().toISOString(), id)
+      .run();
+
     return c.json({ ok: true });
   } catch (err) {
     console.error("ERREUR markHandled contact :", err);
@@ -103,9 +88,8 @@ adminContact.patch("/:id/handled", async (c) => {
 
 adminContact.delete("/:id", async (c) => {
   try {
-    const db = getDb(c);
     const id = c.req.param("id");
-    await db.deleteOne(COLLECTION, { _id: { $oid: id } });
+    await c.env.DB.prepare("DELETE FROM contactforms WHERE id = ?").bind(id).run();
     return c.json({ ok: true });
   } catch (err) {
     console.error("ERREUR delete contact :", err);

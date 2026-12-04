@@ -1,28 +1,23 @@
 import { Hono } from "hono";
-import { createAtlasClient } from "../db/atlasClient.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 
 // Port du domaine "member" (Express: routes/memberRoute.js + controllers/memberController.js pour la partie
 // publique, routes/admin/members.js + controllers/admin/memberController.js pour l'admin).
-// Collection Mongo : HYPOTHESE "members" (nom par defaut mongoose pour mongoose.model("Member", ...),
-// models/Member.js non lu car hors perimetre explicite -> deduit par convention mongoose, a confirmer).
-const COLLECTION = "members";
-
+// Stockage : Cloudflare D1 (binding "DB"), table "members".
 const memberRouter = new Hono();
 
-function getDb(c) {
-  return createAtlasClient({
-    apiKey: c.env.ATLAS_API_KEY,
-    appId: c.env.ATLAS_APP_ID,
-    dataSource: c.env.ATLAS_DATA_SOURCE,
-    database: c.env.ATLAS_DATABASE,
-  });
+function genId() {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+function rowToMember(row) {
+  if (!row) return null;
+  return { ...row, interests: row.interests ? JSON.parse(row.interests) : [] };
 }
 
 // --- Public : POST /api/member (saveMember) ---
 memberRouter.post("/", async (c) => {
   try {
-    const db = getDb(c);
     const body = await c.req.json().catch(() => ({}));
     const {
       fullName,
@@ -45,27 +40,32 @@ memberRouter.post("/", async (c) => {
       return c.json({ result: "error", error: "Consentement requis." }, 400);
     }
 
+    const id = genId();
     const now = new Date().toISOString();
-    const document = {
-      fullName,
-      email,
-      phone,
-      countryCity,
-      otherCountry,
-      dob,
-      gender,
-      otherGender,
-      role,
-      availability,
-      interests,
-      otherInterest,
-      motivation,
-      consent,
-      createdAt: now,
-      updatedAt: now,
-    };
 
-    await db.insertOne(COLLECTION, document);
+    await c.env.DB.prepare(
+      `INSERT INTO members (id, full_name, email, phone, country_city, other_country, dob, gender, other_gender, role, availability, interests, other_interest, motivation, consent, status, handled_by, handled_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', NULL, NULL, ?)`
+    )
+      .bind(
+        id,
+        fullName,
+        email,
+        phone || null,
+        countryCity,
+        otherCountry || null,
+        dob || null,
+        gender || null,
+        otherGender || null,
+        role || null,
+        availability || null,
+        JSON.stringify(interests || []),
+        otherInterest || null,
+        motivation,
+        now
+      )
+      .run();
+
     return c.json({ result: "success", message: "Membre enregistré avec succès" });
   } catch (error) {
     console.error(error);
@@ -80,20 +80,18 @@ adminMember.use("*", requireRole("ADMIN"));
 
 adminMember.get("/", async (c) => {
   try {
-    const db = getDb(c);
     const page = Number(c.req.query("page") || 1);
     const limit = Number(c.req.query("limit") || 25);
-    const skip = (page - 1) * limit;
+    const offset = (page - 1) * limit;
 
-    const items = await db.find(
-      COLLECTION,
-      {},
-      { sort: { createdAt: -1 }, skip, limit }
-    );
-    const all = await db.find(COLLECTION, {});
-    const total = all.length;
+    const { results } = await c.env.DB.prepare(
+      "SELECT * FROM members ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    )
+      .bind(limit, offset)
+      .all();
+    const { total } = await c.env.DB.prepare("SELECT COUNT(*) as total FROM members").first();
 
-    return c.json({ items, total, page, limit });
+    return c.json({ items: results.map(rowToMember), total, page, limit });
   } catch (err) {
     console.error(err);
     return c.json({ error: "Erreur serveur" }, 500);
@@ -102,23 +100,18 @@ adminMember.get("/", async (c) => {
 
 adminMember.patch("/:id/approve", async (c) => {
   try {
-    const db = getDb(c);
     const id = c.req.param("id");
     const user = c.get("user");
+    const now = new Date().toISOString();
 
-    await db.updateOne(
-      COLLECTION,
-      { _id: { $oid: id } },
-      {
-        $set: {
-          status: "approved",
-          handledBy: user?.id || user?.sub || null,
-          handledAt: new Date().toISOString(),
-        },
-      }
-    );
-    const updated = await db.findOne(COLLECTION, { _id: { $oid: id } });
-    return c.json({ ok: true, member: updated });
+    await c.env.DB.prepare(
+      "UPDATE members SET status = 'approved', handled_by = ?, handled_at = ? WHERE id = ?"
+    )
+      .bind(user?.id || user?.sub || null, now, id)
+      .run();
+
+    const updated = await c.env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+    return c.json({ ok: true, member: rowToMember(updated) });
   } catch (err) {
     console.error(err);
     return c.json({ error: "Erreur serveur" }, 500);
@@ -127,9 +120,8 @@ adminMember.patch("/:id/approve", async (c) => {
 
 adminMember.delete("/:id", async (c) => {
   try {
-    const db = getDb(c);
     const id = c.req.param("id");
-    await db.deleteOne(COLLECTION, { _id: { $oid: id } });
+    await c.env.DB.prepare("DELETE FROM members WHERE id = ?").bind(id).run();
     return c.json({ ok: true });
   } catch (err) {
     console.error(err);
