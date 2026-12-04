@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@cf-wasm/photon": "^0.1.19",
+    "bcryptjs": "^2.4.3",
     "hono": "^4.6.0",
     "jose": "^5.9.0"
   },
