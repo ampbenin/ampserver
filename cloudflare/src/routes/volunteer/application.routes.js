@@ -768,23 +768,30 @@ applicationRouter.get("/mine", authMiddleware(), async (c) => {
       .bind(authUser.email)
       .all();
 
-    const items = await Promise.all(
-      results.map(async (row) => {
-        const application = rowToApplication(row);
-        let programTitle = null;
-        if (application.programId) {
-          try {
-            const program = await c.env.DB.prepare("SELECT title FROM volunteer_programs WHERE id = ?")
-              .bind(application.programId)
-              .first();
-            programTitle = program?.title || null;
-          } catch (e) {
-            console.error("⚠️ /mine : titre programme introuvable :", e.message);
-          }
-        }
-        return { ...application, programTitle };
-      })
-    );
+    const applications = results.map(rowToApplication);
+
+    // Batch des titres (1 requête IN(...) au lieu d'un N+1 par candidature — voir
+    // audit D1 2026-12-04) — même pattern que buildScopedApplicationsWhere/listApplications.
+    const programIds = [...new Set(applications.map((a) => a.programId).filter(Boolean))];
+    let titleById = new Map();
+    if (programIds.length > 0) {
+      try {
+        const placeholders = programIds.map(() => "?").join(",");
+        const { results: programRows } = await c.env.DB.prepare(
+          `SELECT id, title FROM volunteer_programs WHERE id IN (${placeholders})`
+        )
+          .bind(...programIds)
+          .all();
+        titleById = new Map(programRows.map((p) => [p.id, p.title]));
+      } catch (e) {
+        console.error("⚠️ /mine : titres programmes introuvables :", e.message);
+      }
+    }
+
+    const items = applications.map((application) => ({
+      ...application,
+      programTitle: application.programId ? titleById.get(application.programId) || null : null,
+    }));
 
     return c.json({ items });
   } catch (error) {

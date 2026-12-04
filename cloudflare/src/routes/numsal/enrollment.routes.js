@@ -145,10 +145,25 @@ enrollmentRouter.get("/mine", requireRole("APPRENANT"), async (c) => {
       .bind(user.id)
       .all();
 
-    const items = [];
-    for (const row of results) {
-      const course = await getCourseById(c, row.course_id);
-      items.push({
+    const courseIds = [...new Set(results.map((row) => row.course_id).filter(Boolean))];
+    const courseById = new Map();
+    if (courseIds.length) {
+      try {
+        const placeholders = courseIds.map(() => "?").join(",");
+        const { results: courses } = await c.env.DB.prepare(
+          `SELECT * FROM numsal_courses WHERE id IN (${placeholders})`
+        )
+          .bind(...courseIds)
+          .all();
+        for (const course of courses) courseById.set(course.id, course);
+      } catch (e) {
+        console.error("numsal_courses indisponible:", e.message);
+      }
+    }
+
+    const items = results.map((row) => {
+      const course = courseById.get(row.course_id) || null;
+      return {
         ...withProgress(row, course),
         course: course && {
           id: course.id,
@@ -156,8 +171,8 @@ enrollmentRouter.get("/mine", requireRole("APPRENANT"), async (c) => {
           description: course.description,
           coverImageUrl: course.cover_image_url,
         },
-      });
-    }
+      };
+    });
 
     return c.json({ items });
   } catch (error) {
@@ -247,18 +262,26 @@ enrollmentRouter.get("/course/:courseId", requireRole("FORMATEUR", "ADMIN"), asy
       .bind(courseId)
       .all();
 
-    const items = [];
-    for (const row of results) {
-      let learner = null;
+    const learnerIds = [...new Set(results.map((row) => row.learner_id).filter(Boolean))];
+    const learnerById = new Map();
+    if (learnerIds.length) {
       try {
-        learner = await c.env.DB.prepare("SELECT id, name, email FROM numsal_users WHERE id = ?")
-          .bind(row.learner_id)
-          .first();
+        const placeholders = learnerIds.map(() => "?").join(",");
+        const { results: learners } = await c.env.DB.prepare(
+          `SELECT id, name, email FROM numsal_users WHERE id IN (${placeholders})`
+        )
+          .bind(...learnerIds)
+          .all();
+        for (const learner of learners) learnerById.set(learner.id, learner);
       } catch (e) {
         console.error("numsal_users indisponible:", e.message);
       }
-      items.push({ ...withProgress(row, course), learner });
     }
+
+    const items = results.map((row) => ({
+      ...withProgress(row, course),
+      learner: learnerById.get(row.learner_id) || null,
+    }));
 
     return c.json({ items });
   } catch (error) {
@@ -284,24 +307,59 @@ enrollmentRouter.get("/tutor-view", requireRole("TUTEUR"), async (c) => {
       learnerIds = [];
     }
 
-    const results = [];
-    for (const learnerId of learnerIds) {
-      const learner = await c.env.DB.prepare("SELECT id, name, email FROM numsal_users WHERE id = ?")
-        .bind(learnerId)
-        .first();
-      if (!learner) continue;
+    const ids = [...new Set(learnerIds.filter(Boolean))];
+    const learnerById = new Map();
+    if (ids.length) {
+      const placeholders = ids.map(() => "?").join(",");
+      const { results: learners } = await c.env.DB.prepare(
+        `SELECT id, name, email FROM numsal_users WHERE id IN (${placeholders})`
+      )
+        .bind(...ids)
+        .all();
+      for (const learner of learners) learnerById.set(learner.id, learner);
+    }
 
+    const enrollmentsByLearnerId = new Map();
+    const allCourseIds = new Set();
+    for (const learnerId of ids) {
+      if (!learnerById.has(learnerId)) continue;
       const { results: enrollments } = await c.env.DB.prepare(
         "SELECT * FROM numsal_enrollments WHERE learner_id = ?"
       )
         .bind(learnerId)
         .all();
-
-      const courses = [];
+      enrollmentsByLearnerId.set(learnerId, enrollments);
       for (const row of enrollments) {
-        const course = await getCourseById(c, row.course_id);
-        courses.push({ ...withProgress(row, course), courseTitle: course?.title });
+        if (row.course_id) allCourseIds.add(row.course_id);
       }
+    }
+
+    const courseById = new Map();
+    if (allCourseIds.size) {
+      try {
+        const courseIds = [...allCourseIds];
+        const placeholders = courseIds.map(() => "?").join(",");
+        const { results: courses } = await c.env.DB.prepare(
+          `SELECT * FROM numsal_courses WHERE id IN (${placeholders})`
+        )
+          .bind(...courseIds)
+          .all();
+        for (const course of courses) courseById.set(course.id, course);
+      } catch (e) {
+        console.error("numsal_courses indisponible:", e.message);
+      }
+    }
+
+    const results = [];
+    for (const learnerId of learnerIds) {
+      const learner = learnerById.get(learnerId);
+      if (!learner) continue;
+
+      const enrollments = enrollmentsByLearnerId.get(learnerId) || [];
+      const courses = enrollments.map((row) => {
+        const course = courseById.get(row.course_id) || null;
+        return { ...withProgress(row, course), courseTitle: course?.title };
+      });
 
       results.push({
         learner: { id: learner.id, name: learner.name, email: learner.email },

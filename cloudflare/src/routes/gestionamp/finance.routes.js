@@ -140,12 +140,20 @@ financeRouter.get("/", requireRole("EC", "IS", "ADMIN"), async (c) => {
     // Enrichissement best-effort (équivalent populate("activityId", "title status")) :
     // voir commentaire en tête de fichier.
     try {
-      for (const f of finances) {
-        const activity = await c.env.DB.prepare(
-          "SELECT title, status FROM gestionamp_activities WHERE id = ?"
+      const activityIds = [...new Set(finances.map((f) => f.activityId).filter(Boolean))];
+      const activityById = new Map();
+      if (activityIds.length) {
+        const placeholders = activityIds.map(() => "?").join(",");
+        const { results: activities } = await c.env.DB.prepare(
+          `SELECT id, title, status FROM gestionamp_activities WHERE id IN (${placeholders})`
         )
-          .bind(f.activityId)
-          .first();
+          .bind(...activityIds)
+          .all();
+        for (const a of activities) activityById.set(a.id, a);
+      }
+
+      for (const f of finances) {
+        const activity = activityById.get(f.activityId);
         f.activityTitle = activity ? activity.title : null;
         f.activityStatus = activity ? activity.status : null;
       }
