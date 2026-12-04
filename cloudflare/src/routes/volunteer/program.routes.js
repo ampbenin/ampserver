@@ -131,6 +131,7 @@ function rowToProgram(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     description: row.description,
     coverImageUrl: row.cover_image_url,

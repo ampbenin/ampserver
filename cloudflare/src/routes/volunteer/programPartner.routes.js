@@ -256,6 +256,7 @@ programPartnerRouter.get("/programs/:programId/my-comments", requireRole("PARTEN
     return c.json({
       items: results.map((row) => ({
         id: row.id,
+        _id: row.id,
         text: row.text,
         createdAt: row.created_at,
         reply: row.reply,
@@ -322,6 +323,7 @@ programPartnerRouter.get("/programs/:programId/comments", requireRole("ADMIN", "
     return c.json({
       items: comments.map((row) => ({
         id: row.id,
+        _id: row.id,
         text: row.text,
         createdAt: row.created_at,
         partnerName: partnerById.get(row.partner_id)?.name || "Partenaire",

@@ -56,7 +56,7 @@ async function generateToken(c, volunteer) {
 }
 
 function toPublicVolunteer(row) {
-  return { id: row.id, prenom: row.prenom, nom: row.nom, email: row.email };
+  return { id: row.id, _id: row.id, prenom: row.prenom, nom: row.nom, email: row.email };
 }
 
 /* -------------------- Interne : générer + persister un lien de définition de mot de passe -------------------- */
@@ -283,13 +283,85 @@ volunteerAuthRouter.get("/me", authMiddleware(), async (c) => {
       .first();
     if (!volunteer) return c.json({ message: "Profil introuvable" }, 404);
 
-    const activeWarnings = await c.env.DB.prepare(
+    const activeWarningsRes = await c.env.DB.prepare(
       "SELECT id, reason, applied_at FROM volunteer_sanctions WHERE volunteer_id = ? AND type = 'WARNING' AND status = 'ACTIVE' AND acknowledged_at IS NULL"
     )
       .bind(authUser.id)
       .all();
+    const activeWarnings = (activeWarningsRes.results || []).map((w) => ({
+      _id: w.id,
+      id: w.id,
+      reason: w.reason,
+      appliedAt: w.applied_at,
+    }));
 
-    return c.json({ ...volunteer, activeWarnings: activeWarnings.results || [] });
+    // AJOUTÉ (hors brief initial — volunteer_mission_assignments/volunteer_certificates
+    // sont portées par des agents séparés) : le front ("Mon espace") attend
+    // profile.programs et profile.attestations non-vides (sinon `.length` sur
+    // undefined fait planter le rendu React), voir Dashboard.jsx. Best-effort
+    // try/catch, pas de JOIN SQL — même doctrine que le reste de ce portage.
+    let programs = [];
+    try {
+      const assignmentsRes = await c.env.DB.prepare(
+        "SELECT program_id, statut FROM volunteer_mission_assignments WHERE volunteer_id = ?"
+      )
+        .bind(authUser.id)
+        .all();
+      programs = await Promise.all(
+        (assignmentsRes.results || []).map(async (a) => {
+          let programTitle = null;
+          try {
+            const program = await c.env.DB.prepare("SELECT title FROM volunteer_programs WHERE id = ?")
+              .bind(a.program_id)
+              .first();
+            programTitle = program?.title || null;
+          } catch (e) {
+            console.error("⚠️ /me : titre programme introuvable :", e.message);
+          }
+          return { programId: a.program_id, programTitle, statut: a.statut };
+        })
+      );
+    } catch (e) {
+      console.error("⚠️ /me : volunteer_mission_assignments indisponible :", e.message);
+    }
+
+    let attestations = [];
+    try {
+      const certsRes = await c.env.DB.prepare(
+        "SELECT id, program_id, volunteer_name FROM volunteer_certificates WHERE volunteer_id = ? AND visible_to_volunteer = 1"
+      )
+        .bind(authUser.id)
+        .all();
+      attestations = await Promise.all(
+        (certsRes.results || []).map(async (cert) => {
+          let programTitle = null;
+          try {
+            const program = await c.env.DB.prepare("SELECT title FROM volunteer_programs WHERE id = ?")
+              .bind(cert.program_id)
+              .first();
+            programTitle = program?.title || null;
+          } catch (e) {
+            console.error("⚠️ /me : titre programme (attestation) introuvable :", e.message);
+          }
+          // Pointe vers la nouvelle route /mine/:id/download (voir certificate.routes.js,
+          // ajoutée pour ce même correctif) — contrairement à Express, où fileUrl pointait
+          // directement vers un PDF déjà généré sur Cloudinary, ce portage régénère le PDF
+          // à la volée à chaque téléchargement. URL absolue : Dashboard.jsx fait un
+          // `fetch(fileUrl)` brut (pas via volunteerFetch), donc pas de préfixe PUBLIC_API_BASE
+          // côté front — on construit l'URL absolue ici, à partir de l'origine de CETTE requête
+          // (le Worker lui-même).
+          return {
+            programTitle,
+            fileUrl: `${new URL(c.req.url).origin}/api/certificates/mine/${cert.id}/download`,
+            fileName: `${volunteer.prenom} ${volunteer.nom} AMP BENIN.pdf`,
+          };
+        })
+      );
+    } catch (e) {
+      console.error("⚠️ /me : volunteer_certificates indisponible :", e.message);
+    }
+
+    return c.json({ ...volunteer, activeWarnings, programs, attestations });
   } catch (error) {
     console.error(error);
     return c.json({ message: "Erreur serveur" }, 500);

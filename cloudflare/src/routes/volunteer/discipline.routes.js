@@ -296,6 +296,7 @@ volunteerDisciplineRouter.get("/reports", ...requireAdmin, async (c) => {
 
     const items = reports.map((r) => ({
       id: r.id,
+      _id: r.id,
       volunteer: volunteerById.get(r.volunteer_id) || null,
       programTitle: programById.get(r.program_id)?.title || "?",
       reportedByName: reporterById.get(r.reported_by)?.name || "?",

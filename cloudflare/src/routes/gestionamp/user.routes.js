@@ -49,10 +49,15 @@ userRouter.get(
   async (c) => {
     try {
       const { results } = await c.env.DB.prepare(
-        "SELECT name, email, role, supervised_assignments, partner_program_ids, partner_logo_url FROM gestionamp_users"
+        "SELECT id, name, email, role, supervised_assignments, partner_program_ids, partner_logo_url FROM gestionamp_users"
       ).all();
       return c.json(
         results.map((row) => ({
+          // Mongoose renvoie toujours _id (jamais exclu par un simple .select() sans "-_id") —
+          // le front (VolunteerProgramEditor.jsx notamment) matche les réviseurs/superviseurs
+          // affectés via u._id : son absence ici cassait silencieusement tout matching.
+          id: row.id,
+          _id: row.id,
           name: row.name,
           email: row.email,
           role: row.role,

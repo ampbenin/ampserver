@@ -19,6 +19,7 @@ function rowToTemplate(row) {
   if (!row) return null;
   return {
     ...row,
+    _id: row.id,
     fields: row.fields ? JSON.parse(row.fields) : [],
     isSpontaneousDefault: !!row.is_spontaneous_default,
   };

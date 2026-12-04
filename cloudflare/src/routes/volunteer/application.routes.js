@@ -193,6 +193,7 @@ function rowToApplication(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     programId: row.program_id,
     applicantFirstName: row.applicant_first_name,
     applicantLastName: row.applicant_last_name,
@@ -212,6 +213,7 @@ function rowToGroup(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     programId: row.program_id,
     name: row.name,
     applicationIds: parseJsonSafe(row.application_ids, []),
@@ -225,6 +227,7 @@ function rowToProgram(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     status: row.status,
     accessMode: row.access_mode,
@@ -750,6 +753,45 @@ async function buildScopedApplicationsWhere(c, query, user) {
     parsedFieldFilters,
   };
 }
+
+// --- GET /volunteer/api/applications/mine --- Volontaire connecté ("Mon espace") : ses
+// propres candidatures. AJOUTÉ (hors brief initial — explicitement signalé comme non
+// porté lors du chantier précédent, cf. commentaire en tête de fichier : nécessitait le
+// module volunteer-auth, porté depuis). Port direct de
+// controllers/volunteerApplicationController.js#listMyApplications.
+applicationRouter.get("/mine", authMiddleware(), async (c) => {
+  try {
+    const authUser = c.get("user");
+    const { results } = await c.env.DB.prepare(
+      "SELECT * FROM volunteer_applications WHERE applicant_email = ? ORDER BY created_at DESC"
+    )
+      .bind(authUser.email)
+      .all();
+
+    const items = await Promise.all(
+      results.map(async (row) => {
+        const application = rowToApplication(row);
+        let programTitle = null;
+        if (application.programId) {
+          try {
+            const program = await c.env.DB.prepare("SELECT title FROM volunteer_programs WHERE id = ?")
+              .bind(application.programId)
+              .first();
+            programTitle = program?.title || null;
+          } catch (e) {
+            console.error("⚠️ /mine : titre programme introuvable :", e.message);
+          }
+        }
+        return { ...application, programTitle };
+      })
+    );
+
+    return c.json({ items });
+  } catch (error) {
+    console.error(error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
+});
 
 // --- GET /volunteer/api/applications --- Staff : lister (paginé)
 applicationRouter.get("/", authMiddleware(), async (c) => {

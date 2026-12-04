@@ -189,6 +189,7 @@ function rowToProgram(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     title: row.title,
     brandColor: row.brand_color,
     tasks: parseJsonSafe(row.tasks, []),
@@ -204,6 +205,7 @@ function rowToSubmission(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     programId: row.program_id,
     volunteerId: row.volunteer_id,
     taskId: row.task_id,

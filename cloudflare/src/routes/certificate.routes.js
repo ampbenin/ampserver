@@ -82,6 +82,7 @@ function rowToCertificate(row) {
   if (!row) return null;
   return {
     id: row.id,
+    _id: row.id,
     programId: row.program_id,
     volunteerId: row.volunteer_id,
     programName: row.program_name,
@@ -597,6 +598,47 @@ staff.delete("/programs/:programId/reports/:volunteerId/:reportId", async (c) =>
 });
 
 certificateRouter.route("/", staff);
+
+// ───────────────────────── Volontaire ("Mon espace") ─────────────────────────
+// AJOUTÉ (absent du brief initial de ce chantier) : contrairement à Express, où
+// Volunteer.attestations[].fileUrl pointe directement vers un PDF déjà généré et
+// hébergé sur Cloudinary au moment de la génération staff, ce portage régénère le
+// PDF à la volée (voir décision 2026-12-04 en tête de fichier) — il faut donc une
+// route de téléchargement accessible au volontaire (pas seulement au staff, voir
+// le /certificates/:id/download ci-dessus qui exige ADMIN/EDITOR).
+// VOLONTAIREMENT SANS authMiddleware : Dashboard.jsx (downloadAttestation) fait un
+// `fetch(url)` brut, sans en-tête Authorization (même pattern que le lien Cloudinary
+// direct d'Express) — la sécurité repose sur l'opacité de l'id (UUID) + le flag
+// visible_to_volunteer, exactement le même modèle que le lien Cloudinary d'origine
+// (jamais de contrôle de session non plus côté Express pour ce lien).
+certificateRouter.get("/mine/:id/download", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const cert = await c.env.DB.prepare("SELECT * FROM volunteer_certificates WHERE id = ?").bind(id).first();
+    if (!cert) return c.json({ message: "Attestation introuvable" }, 404);
+    if (!cert.visible_to_volunteer) {
+      return c.json({ message: "Cette attestation n'est pas encore disponible" }, 403);
+    }
+
+    const program = await loadProgram(c, cert.program_id);
+    if (!program || !program.certificate_template_url) {
+      return c.json({ message: "Visuel de certificat introuvable pour ce programme" }, 404);
+    }
+
+    const verifyUrl = `${c.env.FRONTEND_URL || "https://ampbenin.org"}/verify/${id}`;
+    const { pdfBytes } = await renderCertificatePdf({ c, program, volunteerName: cert.volunteer_name, verifyUrl });
+
+    return new Response(pdfBytes, {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${cert.volunteer_name.replace(/[^a-zA-Z0-9 -]/g, "")} AMP BENIN.pdf"`,
+      },
+    });
+  } catch (error) {
+    console.error("❌ download (mine, certificats) erreur :", error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
+});
 
 // ───────────────────────── Public (QR code / vérification) ─────────────────────────
 
