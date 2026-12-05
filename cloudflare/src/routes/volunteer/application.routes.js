@@ -316,11 +316,19 @@ async function findOrCreateVolunteer(c, application) {
       const id = genId();
       const now = new Date().toISOString();
       await c.env.DB.prepare(
-        `INSERT INTO volunteers (id, nom, prenom, email, telephone, programs, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`
+        `INSERT INTO volunteers (id, nom, prenom, full_name, email, telephone, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-        .bind(id, application.applicantLastName, application.applicantFirstName, application.applicantEmail,
-          application.applicantPhone || "", now, now)
+        .bind(
+          id,
+          application.applicantLastName,
+          application.applicantFirstName,
+          `${application.applicantFirstName} ${application.applicantLastName}`.trim(),
+          application.applicantEmail,
+          application.applicantPhone || "",
+          now,
+          now
+        )
         .run();
       volunteer = await c.env.DB.prepare("SELECT * FROM volunteers WHERE id = ?").bind(id).first();
     }
@@ -332,19 +340,30 @@ async function findOrCreateVolunteer(c, application) {
   }
 }
 
+/* La table "volunteers" n'a pas de colonne "programs" (voir migration 0026) : l'affectation
+   d'un volontaire à un programme vit dans volunteer_mission_assignments (migration 0033),
+   la même table que lit déjà /volunteer-tasks/programs/:programId/progress. Sans cette
+   création à l'acceptation, un nouveau volontaire n'apparaît dans la liste "Gérer les tâches"
+   qu'après avoir lui-même soumis une tâche (création paresseuse côté task.routes.js). */
 async function attachProgramToVolunteer(c, volunteer, programId) {
   if (!volunteer || !programId) return;
   try {
-    const programs = parseJsonSafe(volunteer.programs, []);
-    const alreadyAssigned = programs.some((p) => String(p.programId) === String(programId));
-    if (!alreadyAssigned) {
-      programs.push({ programId, statut: "Non disponible" });
-      await c.env.DB.prepare("UPDATE volunteers SET programs = ?, updated_at = ? WHERE id = ?")
-        .bind(JSON.stringify(programs), new Date().toISOString(), volunteer.id)
+    const now = new Date().toISOString();
+    const existing = await c.env.DB.prepare(
+      "SELECT id FROM volunteer_mission_assignments WHERE program_id = ? AND volunteer_id = ?"
+    )
+      .bind(programId, volunteer.id)
+      .first();
+    if (!existing) {
+      await c.env.DB.prepare(
+        `INSERT INTO volunteer_mission_assignments (id, program_id, volunteer_id, statut, assigned_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(genId(), programId, volunteer.id, "Non disponible", now, now, now)
         .run();
     }
   } catch (e) {
-    console.error("volunteers indisponible (attachProgramToVolunteer):", e.message);
+    console.error("volunteer_mission_assignments indisponible (attachProgramToVolunteer):", e.message);
   }
 }
 
