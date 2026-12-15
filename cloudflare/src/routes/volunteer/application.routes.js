@@ -169,7 +169,7 @@ function validateApplicationResponses(fields, responses) {
       return `"${field.label}" doit être un lien valide (commençant par http:// ou https://)`;
     }
 
-    if (["FILE", "IMAGE", "PDF"].includes(field.type) && typeof value !== "string") {
+    if (["FILE", "IMAGE", "PDF", "SIGN_DOCUMENT"].includes(field.type) && typeof value !== "string") {
       return `"${field.label}" doit être un fichier valide`;
     }
   }
