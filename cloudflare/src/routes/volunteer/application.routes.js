@@ -119,9 +119,7 @@ function validateApplicationResponses(fields, responses) {
     if (!isFieldVisible(field, responses, fieldsById)) continue;
 
     const value = responses?.[field.id];
-    const isEmpty = field.type === "IMAGE"
-      ? !Array.isArray(value) || value.length === 0
-      : value === undefined || value === null || value === "";
+    const isEmpty = value === undefined || value === null || value === "";
 
     if (field.required && isEmpty) {
       return `Le champ "${field.label}" est requis`;
@@ -171,16 +169,7 @@ function validateApplicationResponses(fields, responses) {
       return `"${field.label}" doit être un lien valide (commençant par http:// ou https://)`;
     }
 
-    if (field.type === "IMAGE") {
-      if (!Array.isArray(value) || !value.every((url) => typeof url === "string" && url)) {
-        return `"${field.label}" doit être une liste de photos valides`;
-      }
-      if (v.maxImages && value.length > v.maxImages) {
-        return `"${field.label}" accepte au maximum ${v.maxImages} photo(s)`;
-      }
-    }
-
-    if (field.type === "FILE" && typeof value !== "string") {
+    if (["FILE", "IMAGE", "PDF"].includes(field.type) && typeof value !== "string") {
       return `"${field.label}" doit être un fichier valide`;
     }
   }
@@ -595,14 +584,12 @@ applicationRouter.post("/", async (c) => {
   }
 });
 
-// --- POST /volunteer/api/applications/:id/attachment --- Upload CV/pièce jointe
-// Upload réel (Cloudinary) d'une pièce jointe (CV/document) pour une candidature
-// déjà créée. Le champ du formulaire concerné (type FILE, voir
-// validateApplicationResponses ci-dessus — valeur = une simple URL string) est
-// identifié par "fieldId" (multipart, à côté de "file") : l'URL obtenue est
-// fusionnée dans `responses[fieldId]` plutôt que dans une colonne dédiée (pas
-// de colonne "attachment_url" dans le schéma, voir migrations/0032_volunteer_applications.sql).
-// HYPOTHÈSE : à défaut de "fieldId" fourni, on retombe sur la clé "cv".
+// --- POST /volunteer/api/applications/upload-file --- Upload d'un champ IMAGE/PDF/FILE
+// Même mécanique que jobApplication.routes.js#POST /upload-file : upload direct
+// vers Cloudinary AVANT la création de la candidature (le candidat répond aux
+// questions du formulaire pas-à-pas, voir VolunteerApplicationForm.jsx), sans
+// rien persister en D1 — l'URL renvoyée est stockée par le front dans
+// `responses[fieldId]` au moment du POST / final (createApplication).
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 Mo
 const ALLOWED_ATTACHMENT_MIMETYPES = [
   "application/pdf",
@@ -611,6 +598,46 @@ const ALLOWED_ATTACHMENT_MIMETYPES = [
   "image/webp",
 ];
 
+applicationRouter.post("/upload-file", async (c) => {
+  try {
+    const body = await c.req.parseBody().catch(() => ({}));
+    const file = body.file;
+
+    if (!(file instanceof File)) {
+      return c.json({ message: "Aucun fichier reçu" }, 400);
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      return c.json({ message: "Fichier trop volumineux (10 Mo maximum)" }, 400);
+    }
+    if (file.type && !ALLOWED_ATTACHMENT_MIMETYPES.includes(file.type)) {
+      return c.json({ message: "Format de fichier non supporté (PDF, PNG, JPG ou WebP uniquement)" }, 400);
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadToCloudinary(c.env.CLOUDINARY_URL, file, {
+        folder: "amp-benin/volunteer-applications",
+      });
+    } catch (uploadError) {
+      console.error("❌ upload-file (candidature volontariat, Cloudinary) erreur :", uploadError);
+      return c.json({ message: "Échec de l'upload du fichier", error: uploadError.message }, 500);
+    }
+
+    return c.json({ url: uploaded.secureUrl }, 201);
+  } catch (error) {
+    console.error("❌ upload-file (candidature volontariat) erreur :", error);
+    return c.json({ message: "Erreur serveur", error: error.message }, 500);
+  }
+});
+
+// --- POST /volunteer/api/applications/:id/attachment --- Upload CV/pièce jointe
+// Upload réel (Cloudinary) d'une pièce jointe (CV/document) pour une candidature
+// déjà créée. Le champ du formulaire concerné (type FILE, voir
+// validateApplicationResponses ci-dessus — valeur = une simple URL string) est
+// identifié par "fieldId" (multipart, à côté de "file") : l'URL obtenue est
+// fusionnée dans `responses[fieldId]` plutôt que dans une colonne dédiée (pas
+// de colonne "attachment_url" dans le schéma, voir migrations/0032_volunteer_applications.sql).
+// HYPOTHÈSE : à défaut de "fieldId" fourni, on retombe sur la clé "cv".
 applicationRouter.post("/:id/attachment", async (c) => {
   try {
     const id = c.req.param("id");
