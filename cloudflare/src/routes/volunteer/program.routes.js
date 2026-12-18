@@ -32,6 +32,16 @@ function nowIso() {
 
 const isValidHexColor = (value) => /^#[0-9a-fA-F]{6}$/.test(value);
 
+// Type de programme choisi par l'admin à la création (retour utilisateur,
+// 2026-12-18) : les 3 types partagent exactement le même fonctionnement
+// (candidature, acceptation, suivi des tâches, attestations...) — seuls les
+// textes affichés au candidat changent selon le type (voir
+// VolunteerApplicationForm.jsx côté front). Tout programme créé avant cette
+// fonctionnalité est VOLUNTEERING (seul type qui existait, voir migration
+// 0047_volunteer_programs_type.sql).
+const PROGRAM_TYPES = ["VOLUNTEERING", "RECRUITMENT", "EXPRESSION_OF_INTEREST"];
+const isValidProgramType = (value) => PROGRAM_TYPES.includes(value);
+
 /* Champs "système" toujours présents dans le formulaire de candidature —
    Prénom/Nom/Email verrouillés, Téléphone libre (voir note dans le
    contrôleur Express d'origine). */
@@ -133,6 +143,7 @@ function rowToProgram(row) {
     id: row.id,
     _id: row.id,
     title: row.title,
+    programType: row.program_type || "VOLUNTEERING",
     description: row.description,
     coverImageUrl: row.cover_image_url,
     status: row.status,
@@ -198,7 +209,7 @@ programRouter.get("/", async (c) => {
   try {
     await closeExpiredPrograms(c.env.DB);
     const { results } = await c.env.DB.prepare(
-      `SELECT id, title, description, cover_image_url, location, start_date, end_date,
+      `SELECT id, title, program_type, description, cover_image_url, location, start_date, end_date,
               access_mode, application_deadline, created_at, updated_at
        FROM volunteer_programs WHERE status = 'PUBLISHED' ORDER BY created_at DESC`
     ).all();
@@ -227,6 +238,7 @@ programRouter.get("/:id/application-form", async (c) => {
     const program = rowToProgram(row);
     return c.json({
       title: program.title,
+      programType: program.programType,
       description: program.description,
       location: program.location,
       startDate: program.startDate,
@@ -253,7 +265,7 @@ programRouter.get("/all", authMiddleware(), async (c) => {
     await closeExpiredPrograms(c.env.DB);
     const user = c.get("user");
     const { results } = await c.env.DB.prepare(
-      `SELECT id, title, status, location, start_date, end_date, access_mode,
+      `SELECT id, title, program_type, status, location, start_date, end_date, access_mode,
               application_deadline, capacity, reviewer_ids, editor_ids, created_at, updated_at
        FROM volunteer_programs ORDER BY created_at DESC`
     ).all();
@@ -280,11 +292,14 @@ programRouter.post("/", ...requireStaff, async (c) => {
     const user = c.get("user");
     const body = await c.req.json().catch(() => ({}));
     const {
-      title, description, coverImageUrl, status, location, startDate, endDate,
+      title, programType, description, coverImageUrl, status, location, startDate, endDate,
       capacity, accessMode, applicationDeadline, brandColor,
     } = body;
 
     if (!title) return c.json({ message: "Titre requis" }, 400);
+    if (programType !== undefined && !isValidProgramType(programType)) {
+      return c.json({ message: "Type de programme invalide" }, 400);
+    }
     if (brandColor && !isValidHexColor(brandColor)) {
       return c.json({ message: "Couleur invalide (format attendu : #RRGGBB)" }, 400);
     }
@@ -295,14 +310,15 @@ programRouter.post("/", ...requireStaff, async (c) => {
 
     await c.env.DB.prepare(
       `INSERT INTO volunteer_programs
-       (id, title, description, cover_image_url, status, location, start_date, end_date,
+       (id, title, program_type, description, cover_image_url, status, location, start_date, end_date,
         capacity, access_mode, application_deadline, brand_color, created_by, editor_ids,
         created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
         title,
+        isValidProgramType(programType) ? programType : "VOLUNTEERING",
         description || "",
         coverImageUrl || "",
         status === "PUBLISHED" ? "PUBLISHED" : "DRAFT",
@@ -373,7 +389,7 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
 
     const body = await c.req.json().catch(() => ({}));
     const {
-      title, description, coverImageUrl, status, location, startDate, endDate,
+      title, programType, description, coverImageUrl, status, location, startDate, endDate,
       capacity, accessMode, applicationDeadline, brandColor,
       admissionInstructions, contactWhatsapp, contactEmail,
       applicationFormFields, estimatedDuration, reviewerIds,
@@ -383,8 +399,12 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
     if (brandColor !== undefined && brandColor && !isValidHexColor(brandColor)) {
       return c.json({ message: "Couleur invalide (format attendu : #RRGGBB)" }, 400);
     }
+    if (programType !== undefined && !isValidProgramType(programType)) {
+      return c.json({ message: "Type de programme invalide" }, 400);
+    }
 
     if (title !== undefined) program.title = title;
+    if (programType !== undefined) program.programType = programType;
     if (description !== undefined) program.description = description;
     if (coverImageUrl !== undefined) program.coverImageUrl = coverImageUrl;
     if (status !== undefined) program.status = status;
@@ -454,7 +474,7 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
 
     await c.env.DB.prepare(
       `UPDATE volunteer_programs SET
-         title = ?, description = ?, cover_image_url = ?, status = ?, location = ?,
+         title = ?, program_type = ?, description = ?, cover_image_url = ?, status = ?, location = ?,
          start_date = ?, end_date = ?, capacity = ?, access_mode = ?, application_deadline = ?,
          brand_color = ?, admission_instructions = ?, contact_whatsapp = ?, contact_email = ?,
          reviewer_ids = ?, application_form = ?, tasks = ?, mission_validation_threshold = ?,
@@ -463,6 +483,7 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
     )
       .bind(
         program.title,
+        program.programType,
         program.description,
         program.coverImageUrl,
         program.status,
