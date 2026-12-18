@@ -33,6 +33,45 @@ function parseJsonSafe(value, fallback) {
 
 const DEFAULT_APPLICATION_FORM = { fields: [], estimatedDuration: "", backgroundColor: "", textColor: "" };
 
+// Mêmes 4 champs verrouillés que jobApplication.routes.js#DEFAULT_BUILTIN_FIELDS
+// (gardés synchronisés manuellement, même choix de duplication que déjà fait
+// dans ce fichier pour getJobAccess). Seul le libellé est éditable depuis
+// l'admin (retour utilisateur, 2026-12-18) — id/type/required restent fixes,
+// forcés ici en garde-fou serveur si jamais modifiés côté client. Même
+// convention que program.routes.js#DEFAULT_BUILTIN_FIELDS/ensureBuiltinFields :
+// téléphone optionnel donc non verrouillé.
+const DEFAULT_BUILTIN_FIELDS = [
+  {
+    id: "applicantFirstName", label: "Quel est votre prénom ?", type: "TEXT",
+    required: true, locked: true, options: [], validation: {}, conditional: { fieldId: "", values: [] },
+  },
+  {
+    id: "applicantLastName", label: "Quel est votre nom ?", type: "TEXT",
+    required: true, locked: true, options: [], validation: {}, conditional: { fieldId: "", values: [] },
+  },
+  {
+    id: "applicantEmail", label: "Quelle est votre adresse email ?", type: "EMAIL",
+    required: true, locked: true, options: [], validation: {}, conditional: { fieldId: "", values: [] },
+  },
+];
+const LOCKED_BUILTIN_FIELDS = DEFAULT_BUILTIN_FIELDS.filter((f) => f.locked);
+
+function ensureBuiltinFields(fields) {
+  const existingIds = new Set((fields || []).map((f) => f.id));
+  const missing = DEFAULT_BUILTIN_FIELDS.filter((f) => !existingIds.has(f.id));
+  return missing.length ? [...missing, ...(fields || [])] : fields || [];
+}
+
+function sanitizeFields(fields) {
+  if (!Array.isArray(fields)) return fields;
+  const lockedById = new Map(LOCKED_BUILTIN_FIELDS.map((f) => [f.id, f]));
+  return fields.map((f) => {
+    const locked = lockedById.get(f.id);
+    if (!locked) return f;
+    return { ...f, type: locked.type, required: locked.required, locked: true };
+  });
+}
+
 function rowToJob(row) {
   if (!row) return null;
   return {
@@ -45,7 +84,10 @@ function rowToJob(row) {
     applicationLink: row.application_link,
     deadline: row.deadline,
     order: row.order,
-    applicationForm: parseJsonSafe(row.application_form, DEFAULT_APPLICATION_FORM),
+    applicationForm: (() => {
+      const form = parseJsonSafe(row.application_form, DEFAULT_APPLICATION_FORM);
+      return { ...form, fields: ensureBuiltinFields(form.fields) };
+    })(),
     status: row.status,
     staffAccess: parseJsonSafe(row.staff_access, []),
     updatedBy: row.updated_by,
@@ -148,7 +190,11 @@ jobRouter.post("/admin", authMiddleware(), requireRole("ADMIN"), async (c) => {
         applicationLink || "",
         deadline || null,
         order || 0,
-        JSON.stringify({ ...DEFAULT_APPLICATION_FORM, ...(applicationForm || {}) }),
+        JSON.stringify({
+          ...DEFAULT_APPLICATION_FORM,
+          ...(applicationForm || {}),
+          fields: sanitizeFields(applicationForm?.fields) || [],
+        }),
         status || "DRAFT",
         user.id,
         now,
@@ -193,7 +239,12 @@ jobRouter.put("/admin/:id", authMiddleware(), async (c) => {
       deadline: rest.deadline !== undefined ? rest.deadline : job.deadline,
       order: rest.order ?? job.order,
       applicationForm: rest.applicationForm
-        ? { ...DEFAULT_APPLICATION_FORM, ...job.applicationForm, ...rest.applicationForm }
+        ? {
+            ...DEFAULT_APPLICATION_FORM,
+            ...job.applicationForm,
+            ...rest.applicationForm,
+            fields: sanitizeFields(rest.applicationForm.fields) || job.applicationForm?.fields || [],
+          }
         : job.applicationForm,
       status: rest.status ?? job.status,
     };
