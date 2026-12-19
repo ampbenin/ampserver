@@ -31,15 +31,24 @@ function parseJsonSafe(value, fallback) {
   }
 }
 
-const DEFAULT_APPLICATION_FORM = { fields: [], estimatedDuration: "", backgroundColor: "", textColor: "" };
+const DEFAULT_APPLICATION_FORM = {
+  fields: [], estimatedDuration: "", backgroundColor: "", textColor: "",
+  priorityBuiltinId: "applicantFirstName",
+};
 
-// Mêmes 4 champs verrouillés que jobApplication.routes.js#DEFAULT_BUILTIN_FIELDS
+// Mêmes 3 champs "système" que jobApplication.routes.js#DEFAULT_BUILTIN_FIELDS
 // (gardés synchronisés manuellement, même choix de duplication que déjà fait
 // dans ce fichier pour getJobAccess). Seul le libellé est éditable depuis
-// l'admin (retour utilisateur, 2026-12-18) — id/type/required restent fixes,
-// forcés ici en garde-fou serveur si jamais modifiés côté client. Même
-// convention que program.routes.js#DEFAULT_BUILTIN_FIELDS/ensureBuiltinFields :
-// téléphone optionnel donc non verrouillé.
+// l'admin (retour utilisateur, 2026-12-18) — id/type restent fixes, forcés
+// ici en garde-fou serveur si jamais modifiés côté client.
+//
+// Verrouillage/obligation : email est TOUJOURS verrouillé (sert à identifier
+// le candidat). L'admin choisit en plus LEQUEL de prénom/nom est le 2e champ
+// prioritaire/verrouillé (stocké dans applicationForm.priorityBuiltinId,
+// "applicantFirstName" par défaut) — seulement 2 champs obligatoires au lieu
+// de 3 au total, retour utilisateur 2026-12-19. Le builtin non choisi reste
+// présent mais devient un champ normal (non verrouillé, obligatoire au choix
+// de l'admin).
 const DEFAULT_BUILTIN_FIELDS = [
   {
     id: "applicantFirstName", label: "Quel est votre prénom ?", type: "TEXT",
@@ -54,7 +63,12 @@ const DEFAULT_BUILTIN_FIELDS = [
     required: true, locked: true, options: [], validation: {}, conditional: { fieldId: "", values: [] },
   },
 ];
-const LOCKED_BUILTIN_FIELDS = DEFAULT_BUILTIN_FIELDS.filter((f) => f.locked);
+const BUILTIN_TYPE_BY_ID = Object.fromEntries(DEFAULT_BUILTIN_FIELDS.map((f) => [f.id, f.type]));
+const OPTIONAL_PRIORITY_IDS = ["applicantFirstName", "applicantLastName"];
+
+function normalizePriorityBuiltinId(priorityBuiltinId) {
+  return OPTIONAL_PRIORITY_IDS.includes(priorityBuiltinId) ? priorityBuiltinId : "applicantFirstName";
+}
 
 function ensureBuiltinFields(fields) {
   const existingIds = new Set((fields || []).map((f) => f.id));
@@ -62,13 +76,14 @@ function ensureBuiltinFields(fields) {
   return missing.length ? [...missing, ...(fields || [])] : fields || [];
 }
 
-function sanitizeFields(fields) {
+function sanitizeFields(fields, priorityBuiltinId) {
   if (!Array.isArray(fields)) return fields;
-  const lockedById = new Map(LOCKED_BUILTIN_FIELDS.map((f) => [f.id, f]));
+  const priority = normalizePriorityBuiltinId(priorityBuiltinId);
   return fields.map((f) => {
-    const locked = lockedById.get(f.id);
-    if (!locked) return f;
-    return { ...f, type: locked.type, required: locked.required, locked: true };
+    const type = BUILTIN_TYPE_BY_ID[f.id];
+    if (!type) return f;
+    const locked = f.id === "applicantEmail" || f.id === priority;
+    return { ...f, type, required: locked ? true : f.required, locked };
   });
 }
 
@@ -86,7 +101,12 @@ function rowToJob(row) {
     order: row.order,
     applicationForm: (() => {
       const form = parseJsonSafe(row.application_form, DEFAULT_APPLICATION_FORM);
-      return { ...form, fields: ensureBuiltinFields(form.fields) };
+      const priorityBuiltinId = normalizePriorityBuiltinId(form.priorityBuiltinId);
+      return {
+        ...form,
+        priorityBuiltinId,
+        fields: sanitizeFields(ensureBuiltinFields(form.fields), priorityBuiltinId),
+      };
     })(),
     status: row.status,
     staffAccess: parseJsonSafe(row.staff_access, []),
@@ -193,7 +213,7 @@ jobRouter.post("/admin", authMiddleware(), requireRole("ADMIN"), async (c) => {
         JSON.stringify({
           ...DEFAULT_APPLICATION_FORM,
           ...(applicationForm || {}),
-          fields: sanitizeFields(applicationForm?.fields) || [],
+          fields: sanitizeFields(applicationForm?.fields, applicationForm?.priorityBuiltinId) || [],
         }),
         status || "DRAFT",
         user.id,
@@ -243,7 +263,11 @@ jobRouter.put("/admin/:id", authMiddleware(), async (c) => {
             ...DEFAULT_APPLICATION_FORM,
             ...job.applicationForm,
             ...rest.applicationForm,
-            fields: sanitizeFields(rest.applicationForm.fields) || job.applicationForm?.fields || [],
+            fields:
+              sanitizeFields(
+                rest.applicationForm.fields,
+                rest.applicationForm.priorityBuiltinId ?? job.applicationForm?.priorityBuiltinId
+              ) || job.applicationForm?.fields || [],
           }
         : job.applicationForm,
       status: rest.status ?? job.status,
