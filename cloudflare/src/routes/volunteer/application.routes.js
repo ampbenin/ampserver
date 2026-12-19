@@ -91,6 +91,23 @@ const DEFAULT_BUILTIN_FIELDS = [
   },
 ];
 
+// Même convention de duplication que program.routes.js#normalizePriorityBuiltinId
+// (pas de module "utils" partagé dans ce portage) — garde le choix de l'admin
+// (2 champs obligatoires : email + prénom OU nom) appliqué aussi à la
+// validation côté candidature, pas seulement à l'affichage du formulaire.
+const OPTIONAL_PRIORITY_IDS = ["applicantFirstName", "applicantLastName"];
+function normalizePriorityBuiltinId(priorityBuiltinId) {
+  return OPTIONAL_PRIORITY_IDS.includes(priorityBuiltinId) ? priorityBuiltinId : "applicantFirstName";
+}
+function builtinFieldsForPriority(priorityBuiltinId) {
+  const priority = normalizePriorityBuiltinId(priorityBuiltinId);
+  return DEFAULT_BUILTIN_FIELDS.map((f) => {
+    if (f.id === "applicantPhone") return f;
+    const locked = f.id === "applicantEmail" || f.id === priority;
+    return { ...f, required: locked ? true : false, locked };
+  });
+}
+
 function ensureBuiltinFields(fields, builtinFields) {
   const existingIds = new Set((fields || []).map((f) => f.id));
   const missing = builtinFields.filter((f) => !existingIds.has(f.id));
@@ -513,8 +530,8 @@ applicationRouter.post("/", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const { programId, applicantFirstName, applicantLastName, applicantEmail, applicantPhone, responses } = body;
 
-    if (!applicantFirstName || !applicantLastName || !applicantEmail) {
-      return c.json({ message: "Prénom, nom et email requis" }, 400);
+    if (!applicantEmail) {
+      return c.json({ message: "Email requis" }, 400);
     }
 
     let program = null;
@@ -531,11 +548,27 @@ applicationRouter.post("/", async (c) => {
       if (program.status === "CLOSED") {
         return c.json({ message: "Les candidatures pour ce programme sont closes (date limite dépassée)." }, 400);
       }
+      // Email toujours requis (voir ci-dessus) + le champ prénom/nom choisi par
+      // l'admin pour ce programme (program.routes.js#priorityBuiltinId) — 2
+      // champs obligatoires au lieu de 3 (retour utilisateur 2026-12-19),
+      // appliqué aussi aux programmes créés avant cette fonctionnalité
+      // (normalizePriorityBuiltinId défaut "applicantFirstName").
+      const priorityBuiltinId = normalizePriorityBuiltinId(program.applicationForm?.priorityBuiltinId);
+      if (priorityBuiltinId === "applicantFirstName" && !applicantFirstName) {
+        return c.json({ message: "Prénom requis" }, 400);
+      }
+      if (priorityBuiltinId === "applicantLastName" && !applicantLastName) {
+        return c.json({ message: "Nom requis" }, 400);
+      }
+      const builtinIds = new Set(DEFAULT_BUILTIN_FIELDS.map((f) => f.id));
       fields = [
-        ...DEFAULT_BUILTIN_FIELDS,
-        ...(program.applicationForm?.fields || []).filter((f) => !f.locked),
+        ...builtinFieldsForPriority(priorityBuiltinId),
+        ...(program.applicationForm?.fields || []).filter((f) => !f.locked && !builtinIds.has(f.id)),
       ];
     } else {
+      if (!applicantFirstName || !applicantLastName) {
+        return c.json({ message: "Prénom et nom requis" }, 400);
+      }
       const template = await getSpontaneousFormTemplate(c);
       fields = [...DEFAULT_BUILTIN_FIELDS, ...(template ? parseJsonSafe(template.fields, []) : [])];
     }

@@ -43,8 +43,14 @@ const PROGRAM_TYPES = ["VOLUNTEERING", "RECRUITMENT", "EXPRESSION_OF_INTEREST"];
 const isValidProgramType = (value) => PROGRAM_TYPES.includes(value);
 
 /* Champs "système" toujours présents dans le formulaire de candidature —
-   Prénom/Nom/Email verrouillés, Téléphone libre (voir note dans le
-   contrôleur Express d'origine). */
+   Email toujours verrouillé, Téléphone toujours libre. Prénom/Nom : SEUL
+   celui choisi par l'admin (applicationForm.priorityBuiltinId, "Quel champ
+   prioritaire" dans l'éditeur) est verrouillé/obligatoire en plus de
+   l'email — l'autre devient un champ normal. Retour utilisateur 2026-12-19 :
+   2 champs obligatoires au lieu de 3, même changement que job.routes.js. Les
+   programmes créés avant cette fonctionnalité utilisent la valeur par défaut
+   "applicantFirstName" (voir normalizePriorityBuiltinId), donc gardent
+   exactement le même comportement affiché qu'avant pour prénom. */
 const DEFAULT_BUILTIN_FIELDS = [
   {
     id: "applicantFirstName", label: "Quel est votre prénom ?", type: "TEXT",
@@ -63,7 +69,32 @@ const DEFAULT_BUILTIN_FIELDS = [
     required: false, locked: false, options: [], validation: {}, conditional: { fieldId: "", values: [] },
   },
 ];
-const LOCKED_BUILTIN_FIELDS = DEFAULT_BUILTIN_FIELDS.filter((f) => f.locked);
+const BUILTIN_TYPE_BY_ID = Object.fromEntries(DEFAULT_BUILTIN_FIELDS.map((f) => [f.id, f.type]));
+const OPTIONAL_PRIORITY_IDS = ["applicantFirstName", "applicantLastName"];
+
+function normalizePriorityBuiltinId(priorityBuiltinId) {
+  return OPTIONAL_PRIORITY_IDS.includes(priorityBuiltinId) ? priorityBuiltinId : "applicantFirstName";
+}
+
+function getLockedBuiltinFields(priorityBuiltinId) {
+  const priority = normalizePriorityBuiltinId(priorityBuiltinId);
+  return DEFAULT_BUILTIN_FIELDS.filter((f) => f.id === "applicantEmail" || f.id === priority);
+}
+
+// Force le verrouillage/obligation d'email + du champ prioritaire choisi,
+// et déverrouille l'autre champ prénom/nom (garde-fou serveur, même
+// convention que job.routes.js#sanitizeFields — empêche un payload client
+// trafiqué de contourner la règle "2 champs obligatoires max").
+function applyBuiltinLockState(fields, priorityBuiltinId) {
+  if (!Array.isArray(fields)) return fields;
+  const priority = normalizePriorityBuiltinId(priorityBuiltinId);
+  return fields.map((f) => {
+    const type = BUILTIN_TYPE_BY_ID[f.id];
+    if (!type || f.id === "applicantPhone") return f;
+    const locked = f.id === "applicantEmail" || f.id === priority;
+    return { ...f, type, required: locked ? true : f.required, locked };
+  });
+}
 
 function ensureBuiltinFields(fields, builtinFields) {
   const existingIds = new Set((fields || []).map((f) => f.id));
@@ -248,7 +279,10 @@ programRouter.get("/:id/application-form", async (c) => {
       applicationDeadline: program.applicationDeadline,
       brandColor: program.brandColor || "",
       estimatedDuration: program.applicationForm?.estimatedDuration || "",
-      fields: ensureBuiltinFields(program.applicationForm?.fields, DEFAULT_BUILTIN_FIELDS),
+      fields: applyBuiltinLockState(
+        ensureBuiltinFields(program.applicationForm?.fields, DEFAULT_BUILTIN_FIELDS),
+        program.applicationForm?.priorityBuiltinId
+      ),
     });
   } catch (error) {
     console.error(error);
@@ -361,9 +395,14 @@ programRouter.get("/:id", authMiddleware(), async (c) => {
       return c.json({ message: "Vous n'êtes pas autorisé à gérer ce programme" }, 403);
     }
 
+    const priorityBuiltinId = normalizePriorityBuiltinId(program.applicationForm?.priorityBuiltinId);
     program.applicationForm = {
       ...program.applicationForm,
-      fields: ensureBuiltinFields(program.applicationForm?.fields, DEFAULT_BUILTIN_FIELDS),
+      priorityBuiltinId,
+      fields: applyBuiltinLockState(
+        ensureBuiltinFields(program.applicationForm?.fields, DEFAULT_BUILTIN_FIELDS),
+        priorityBuiltinId
+      ),
     };
 
     return c.json(program);
@@ -393,7 +432,7 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
       capacity, accessMode, applicationDeadline, brandColor,
       admissionInstructions, contactWhatsapp, contactEmail,
       applicationFormFields, estimatedDuration, reviewerIds,
-      programTasks, missionValidationThreshold,
+      programTasks, missionValidationThreshold, priorityBuiltinId,
     } = body;
 
     if (brandColor !== undefined && brandColor && !isValidHexColor(brandColor)) {
@@ -401,6 +440,9 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
     }
     if (programType !== undefined && !isValidProgramType(programType)) {
       return c.json({ message: "Type de programme invalide" }, 400);
+    }
+    if (priorityBuiltinId !== undefined && !OPTIONAL_PRIORITY_IDS.includes(priorityBuiltinId)) {
+      return c.json({ message: "Champ prioritaire invalide" }, 400);
     }
 
     if (title !== undefined) program.title = title;
@@ -423,10 +465,24 @@ programRouter.put("/:id", ...requireStaff, async (c) => {
     if (estimatedDuration !== undefined) {
       program.applicationForm.estimatedDuration = estimatedDuration;
     }
+    if (priorityBuiltinId !== undefined) {
+      program.applicationForm.priorityBuiltinId = normalizePriorityBuiltinId(priorityBuiltinId);
+    }
+    const effectivePriorityBuiltinId = normalizePriorityBuiltinId(program.applicationForm.priorityBuiltinId);
     if (Array.isArray(applicationFormFields)) {
-      const defError = validateFormFieldsDefinition(applicationFormFields, LOCKED_BUILTIN_FIELDS);
+      const defError = validateFormFieldsDefinition(
+        applicationFormFields,
+        getLockedBuiltinFields(effectivePriorityBuiltinId)
+      );
       if (defError) return c.json({ message: defError }, 400);
-      program.applicationForm.fields = applicationFormFields;
+      program.applicationForm.fields = applyBuiltinLockState(applicationFormFields, effectivePriorityBuiltinId);
+    } else if (priorityBuiltinId !== undefined && Array.isArray(program.applicationForm.fields)) {
+      // Changement du champ prioritaire seul (sans republier la liste des champs) :
+      // réapplique quand même le verrouillage pour refléter le nouveau choix.
+      program.applicationForm.fields = applyBuiltinLockState(
+        program.applicationForm.fields,
+        effectivePriorityBuiltinId
+      );
     }
 
     if (Array.isArray(programTasks)) {
