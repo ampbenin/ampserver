@@ -165,6 +165,9 @@ function validateApplicationResponses(fields, responses) {
       if (field.type === "EMAIL" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str)) {
         return `"${field.label}" doit être un email valide`;
       }
+      if (field.type === "PHONE" && !/^[0-9]{10}$/.test(str)) {
+        return `"${field.label}" doit contenir exactement 10 chiffres, sans indicatif`;
+      }
     }
 
     if (field.type === "NUMBER") {

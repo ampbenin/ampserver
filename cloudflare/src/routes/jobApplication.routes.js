@@ -57,8 +57,13 @@ function ensureBuiltinFields(fields) {
 // les tailles/types de fichier (voir uploadApplicationFile ci-dessous).
 function validateRequiredFields(fields, payload) {
   for (const field of fields || []) {
-    if (field.required && !String(payload[field.id] ?? "").trim()) {
+    const raw = payload[field.id];
+    const isEmpty = !String(raw ?? "").trim();
+    if (field.required && isEmpty) {
       return `Le champ "${field.label || field.id}" est requis`;
+    }
+    if (!isEmpty && field.type === "PHONE" && !/^[0-9]{10}$/.test(String(raw).trim())) {
+      return `Le champ "${field.label || field.id}" doit contenir exactement 10 chiffres, sans indicatif`;
     }
   }
   return null;
