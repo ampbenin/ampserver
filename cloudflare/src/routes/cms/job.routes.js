@@ -83,7 +83,10 @@ function sanitizeFields(fields, priorityBuiltinId) {
     const type = BUILTIN_TYPE_BY_ID[f.id];
     if (!type) return f;
     const locked = f.id === "applicantEmail" || f.id === priority;
-    return { ...f, type, required: locked ? true : f.required, locked };
+    // Le type n'est forcé QUE pour le champ verrouillé (email + priorité) —
+    // sinon l'autre champ prénom/nom, devenu libre, ne pourrait jamais
+    // changer de type (bug trouvé 2026-12-23, voir program.routes.js).
+    return { ...f, type: locked ? type : f.type, required: locked ? true : f.required, locked };
   });
 }
 

@@ -92,7 +92,12 @@ function applyBuiltinLockState(fields, priorityBuiltinId) {
     const type = BUILTIN_TYPE_BY_ID[f.id];
     if (!type || f.id === "applicantPhone") return f;
     const locked = f.id === "applicantEmail" || f.id === priority;
-    return { ...f, type, required: locked ? true : f.required, locked };
+    // Le type n'est forcé QUE pour le champ verrouillé (email + priorité) —
+    // sinon l'autre champ prénom/nom, devenu libre, ne pourrait jamais
+    // changer de type (bug trouvé 2026-12-23 : admin renomme "Nom" en "Date
+    // de naissance" et choisit le type Date, mais ça revenait toujours à
+    // TEXT car le type était forcé pour les 3 builtins sans condition).
+    return { ...f, type: locked ? type : f.type, required: locked ? true : f.required, locked };
   });
 }
 

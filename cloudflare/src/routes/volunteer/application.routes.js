@@ -564,8 +564,20 @@ applicationRouter.post("/", async (c) => {
         return c.json({ message: "Nom requis" }, 400);
       }
       const builtinIds = new Set(DEFAULT_BUILTIN_FIELDS.map((f) => f.id));
+      const storedById = new Map((program.applicationForm?.fields || []).map((f) => [f.id, f]));
       fields = [
-        ...builtinFieldsForPriority(priorityBuiltinId),
+        // Le champ verrouillé (email + priorité) garde des règles fixes ;
+        // l'autre prénom/nom devient un champ normal — sa validation doit
+        // donc respecter le libellé/type/obligatoire réellement choisis par
+        // l'admin (stockés dans program.applicationForm.fields), pas la
+        // définition statique par défaut (bug trouvé 2026-12-23 : admin
+        // renomme "Nom" en "Date de naissance" + obligatoire, mais la
+        // validation ignorait ce choix et gardait "requis: false").
+        ...builtinFieldsForPriority(priorityBuiltinId).map((f) => {
+          if (f.locked) return f;
+          const stored = storedById.get(f.id);
+          return stored ? { ...stored, locked: false } : f;
+        }),
         ...(program.applicationForm?.fields || []).filter((f) => !f.locked && !builtinIds.has(f.id)),
       ];
     } else {
